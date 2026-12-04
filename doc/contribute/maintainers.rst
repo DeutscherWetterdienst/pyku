@@ -147,9 +147,9 @@ Prepare a release
    must be clean and the tag pipeline must pass before running
    ``sync-tag``.
 
-#. After the merge and a successful GitLab ``main`` pipeline, update
-   local ``main`` and check the worktree before running the release
-   script:
+#. After the merge, confirm the GitLab ``main`` pipeline passed for the
+   exact commit that will be tagged. Update local ``main`` and check the
+   worktree before running the release script:
 
    .. code:: bash
 

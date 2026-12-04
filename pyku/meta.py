@@ -60,6 +60,9 @@ For more detailed information on each function, refer to their respective
 docstrings.
 """
 
+from typing import Any
+
+import xarray as xr
 from pyku import PYKU_RESOURCES, logger
 
 
@@ -139,7 +142,6 @@ def find_match(searched_words, words, excluded_words=None):
     # ---------------------------------------------------------
 
     if len(exact_words) > 1:
-
         message = (
             f"Multiple possibilities found when looking for {searched_words}: "
             f"Found {exact_words}. Using {exact_words[0]} "
@@ -160,7 +162,6 @@ def find_match(searched_words, words, excluded_words=None):
     minimal_score = 0
 
     if excluded_words is not None:
-
         # Dictionary to store the best matches
         # ------------------------------------
 
@@ -244,7 +245,7 @@ def get_pyku_metadata():
         dict: dictionary of pyku metadata
     """
 
-    return PYKU_RESOURCES.get_value('metadata')
+    return PYKU_RESOURCES.get_value("metadata")
 
 
 def get_dataset_size(ds):
@@ -258,7 +259,7 @@ def get_dataset_size(ds):
         str: Dataset size
     """
 
-    return f"{ds.nbytes/(1024 ** 3):.3f} GB"
+    return f"{ds.nbytes / (1024**3):.3f} GB"
 
 
 def _reorder_dimensions(ds):
@@ -489,8 +490,8 @@ def get_spatial_vertices_varnames(ds):
     # --------------------------------------------
 
     spatial_vertices_varnames = list(
-        set(PYKU_RESOURCES.get_value('metadata', 'spatial_vertices')) &
-        set(ds.data_vars)
+        set(PYKU_RESOURCES.get_value("metadata", "spatial_vertices"))
+        & set(ds.data_vars)
     )
 
     return spatial_vertices_varnames
@@ -519,8 +520,8 @@ def get_spatial_bounds_varnames(ds):
     # --------------------------------------------
 
     spatial_bnds_varnames = list(
-        set(PYKU_RESOURCES.get_value('metadata', 'spatial_bounds')) &
-        set(ds.data_vars)
+        set(PYKU_RESOURCES.get_value("metadata", "spatial_bounds"))
+        & set(ds.data_vars)
     )
 
     return spatial_bnds_varnames
@@ -546,13 +547,13 @@ def get_latlon_bounds_varnames(ds):
     """
 
     possible_lat_bounds_varnames = list(
-        set(PYKU_RESOURCES.get_value('metadata', 'latitude_bounds')) &
-        set(ds.data_vars)
+        set(PYKU_RESOURCES.get_value("metadata", "latitude_bounds"))
+        & set(ds.data_vars)
     )
 
     possible_lon_bounds_varnames = list(
-        set(PYKU_RESOURCES.get_value('metadata', 'longitude_bounds')) &
-        set(ds.data_vars)
+        set(PYKU_RESOURCES.get_value("metadata", "longitude_bounds"))
+        & set(ds.data_vars)
     )
 
     if len(possible_lat_bounds_varnames) == 0:
@@ -610,7 +611,6 @@ def get_spatial_varnames(ds):
     import xarray as xr
 
     if isinstance(ds, xr.Dataset):
-
         spatial_varnames = (
             list(get_spatial_vertices_varnames(ds))
             + list(get_spatial_bounds_varnames(ds))
@@ -659,14 +659,11 @@ def get_crs_varname(ds):
     # --------------------------------------------
 
     crs_varnames = list(
-        set(PYKU_RESOURCES.get_value('metadata',
-                                     'coordinate_reference_system')
-            ) &
-        set(ds.data_vars)
+        set(PYKU_RESOURCES.get_value("metadata", "coordinate_reference_system"))
+        & set(ds.data_vars)
     )
 
     if len(crs_varnames) > 1:
-
         logger.warning(f"Found more than one crs in dataset {crs_varnames}")
 
     if len(crs_varnames) == 0:
@@ -703,7 +700,9 @@ def has_time_bounds(ds):
         return True
 
 
-def get_time_bounds_varname(ds):
+def get_time_bounds_varname(
+    ds: xr.Dataset,
+) -> str | None:
     """
     Get name of time bounds variable
 
@@ -721,12 +720,24 @@ def get_time_bounds_varname(ds):
               ...: ds.pyku.get_time_bounds_varname()
     """
 
+    # Prefer the CF-declared bounds variable when it exists.
+    # ------------------------------------------------------
+
+    time_bounds_varname = None
+    if "time" in ds.coords:
+        time_bounds_varname = ds.time.attrs.get(
+            "bounds"
+        ) or ds.time.encoding.get("bounds")
+    if isinstance(time_bounds_varname, str):
+        if time_bounds_varname in ds.variables:
+            return time_bounds_varname
+
     # Find the name of the temporal bounds in file
     # --------------------------------------------
 
     time_bnds_varnames = list(
-        set(PYKU_RESOURCES.get_value('metadata', 'temporal_bounds')) &
-        set(ds.data_vars)
+        set(PYKU_RESOURCES.get_value("metadata", "temporal_bounds"))
+        & set(ds.variables)
     )
 
     # Raise a warning if multiple values are found
@@ -770,7 +781,10 @@ def get_time_dependent_varnames(ds):
     return [var for var in ds.data_vars if "time" in ds[var].dims]
 
 
-def get_time_bounds(ds, which=None):
+def get_time_bounds(
+    ds: xr.Dataset,
+    which: str | None = None,
+) -> Any:
     """
     Get time bounds from dataset
 
@@ -794,21 +808,12 @@ def get_time_bounds(ds, which=None):
     # Find the name of the temporal bounds in file
     # --------------------------------------------
 
-    time_bnds_names = list(
-        set(PYKU_RESOURCES.get_value('metadata', 'temporal_bounds')) &
-        set(ds.data_vars)
-    )
-
-    if len(time_bnds_names) > 1:
-        logger.warning("Found more than one temporal bounds in dataset")
-
-    if len(time_bnds_names) == 0:
+    time_bnds_name = get_time_bounds_varname(ds)
+    if time_bnds_name is None:
         return None
 
     if which not in [None, "lower", "upper"]:
         raise Exception("which shall be None, lower or upper")
-
-    time_bnds_name = time_bnds_names[0]
 
     # Extract time bounds to a numpy array
     # ------------------------------------
@@ -821,8 +826,7 @@ def get_time_bounds(ds, which=None):
     # In that case, we get an array with two values [min, max], instead of
     # and array of mins and maxs [[min1, max1], [min2, max2],...]
 
-    if time_bnds.size == 2:
-
+    if time_bnds.ndim == 1 and time_bnds.size == 2:
         if which in ["lower"]:
             return min(time_bnds)
         elif which in ["upper"]:
@@ -843,74 +847,52 @@ def get_time_bounds(ds, which=None):
         raise Exception("Could not get the temporal bounds")
 
 
-def get_time_intervals(ds):
+def get_time_intervals(
+    ds: xr.Dataset,
+) -> xr.Dataset | None:
+    """Get time intervals from the dataset's temporal bounds.
+
+    Parameters
+    ----------
+    ds : xarray.Dataset
+        Input dataset.
+
+    Returns
+    -------
+    xarray.Dataset or None
+        Dataset containing interval lengths and bounds, or ``None`` when
+        temporal bounds are unavailable.
+
+    Examples
+    --------
+    .. ipython::
+
+       In [0]: import pyku
+          ...: ds = pyku.resources.get_test_data('hyras')
+          ...: ds.pyku.get_time_intervals().interval.values[0:5]
     """
-    Get time intervals between consecutive datapoints.
 
-    Arguments:
-        ds (:class:`xarray.Dataset`): The input dataset.
-
-    Returns:
-        :class:`xarray.Dataset`: Dataset with time intervals
-
-    Example:
-        .. ipython::
-
-           In [0]: import pyku
-              ...: ds = pyku.resources.get_test_data('hyras')
-              ...: ds.pyku.get_time_intervals().interval.values[0:5]
-    """
-
-    import xarray as xr
-    import pandas as pd
+    import numpy as np
 
     # Determine periods from the time boundaries
     # ------------------------------------------
 
     time_bnds = get_time_bounds(ds)
 
-    # Determine the calendar type
-    # ---------------------------
-
-    # Some cftime calendars are commented out because I assume pandas Timestamp
-    # handles them. These calendars likely use numpy.datetime64,
-    # datetime.datetime, or pandas.Timestamp, and there is no data available
-    # for testing or verification.
-
-    is_cftime_calendar = ds.time.dt.calendar in [
-        "360_day",
-        "365_day",
-        "366_day",
-        "all_leap",
-        "noleap",
-        # 'standard',
-        # 'gregorian',
-        # 'proleptic_gregorian',
-        # 'julian',
-    ]
-
     if time_bnds is None:
         return None
 
-    if time_bnds is not None:
+    # Subtract bounds using their native datetime type, including cftime.
+    # -------------------------------------------------------------------
 
-        # Calculate arrays of time intervals
-        # ----------------------------------
-
-        # The prefered solution is to use pandas time objects. However the
-        # function should stay compatible with the defaults datetime objects,
-        # numpy.datetime64, as well as cftime
-
-        if is_cftime_calendar:
-            time_bnds_intervals = [
-                (upper - lower).total_seconds() for lower, upper in time_bnds
-            ]
-
+    time_bnds_intervals = []
+    for lower, upper in time_bnds:
+        duration = upper - lower
+        if hasattr(duration, "total_seconds"):
+            seconds = duration.total_seconds()
         else:
-            time_bnds_intervals = [
-                (pd.Timestamp(upper) - pd.Timestamp(lower)).total_seconds()
-                for lower, upper in time_bnds
-            ]
+            seconds = duration / np.timedelta64(1, "s")
+        time_bnds_intervals.append(seconds)
 
     # Create DataArray
     # ----------------
@@ -926,7 +908,14 @@ def get_time_intervals(ds):
     # Merge with time bounds in a Dataset and return
     # ----------------------------------------------
 
-    return xr.merge([da, ds.time_bnds])
+    time_bounds_varname = get_time_bounds_varname(ds)
+    if time_bounds_varname is None:
+        return None
+
+    time_bounds = xr.Dataset(
+        {time_bounds_varname: ds[time_bounds_varname].variable}
+    )
+    return xr.merge([da, time_bounds])
 
 
 def _get_freqstr_from_cmor_attrs(ds):
@@ -972,7 +961,9 @@ def _get_freqstr_from_cmor_attrs(ds):
     return freqstr
 
 
-def _get_freqstr_from_single_time_bound(ds):
+def _get_freqstr_from_single_time_bound(
+    ds: xr.Dataset,
+) -> str | None:
     """
     Edge case for determining dataset frequency. If there is only one time
     stamp, but this time stamp as time bounds, infer the frequency from those
@@ -993,7 +984,6 @@ def _get_freqstr_from_single_time_bound(ds):
     # ---------------------------------------------------------------
 
     if ds.time.size == 1 and has_time_bounds(ds):
-
         time_bounds_varname = get_time_bounds_varname(ds)
 
         # Squeeze to [[begin, end]] to [begin, end] if applicable
@@ -1012,7 +1002,9 @@ def _get_freqstr_from_single_time_bound(ds):
     return freqstr_from_single_time_bound
 
 
-def _get_freqstr_from_two_time_bounds(ds):
+def _get_freqstr_from_two_time_bounds(
+    ds: xr.Dataset,
+) -> str | None:
     """
     Edge case for determining dataset frequency. If there is are only two time
     stamps, but these time stamps have time bounds, infer the frequency from
@@ -1031,7 +1023,6 @@ def _get_freqstr_from_two_time_bounds(ds):
     # -----------------------------------------------------------------
 
     if ds.time.size == 2 and has_time_bounds(ds):
-
         time_bounds_varname = get_time_bounds_varname(ds)
 
         # Get lower and upper time bounds for the first time step
@@ -1057,14 +1048,14 @@ def _get_freqstr_from_two_time_bounds(ds):
 
         if freqstr_from_first_time_bound == freqstr_from_second_time_bound:
             freqstr_from_two_time_bounds = freqstr_from_first_time_bound
-            logger.warning(
-                "Guessing frequency from two time stamps with two time bounds"
-            )
 
     return freqstr_from_two_time_bounds
 
 
-def get_frequency(ds, dtype="freqstr"):
+def get_frequency(
+    ds: xr.Dataset,
+    dtype: str = "freqstr",
+) -> Any:
     """
     This function differs from the standard xarray function
     :func:`xarray.infer_freq` by additionally checking time bounds.
@@ -1240,18 +1231,36 @@ def get_frequency(ds, dtype="freqstr"):
 
     elif not all_equal:
         logger.warning(
-                "Time size of dataset to small to calculate frequency. "
-                f"Continue with best estimation: {freqstr_from_cmor_attrs}."
-                )
+            "Time size of dataset to small to calculate frequency. "
+            f"Continue with best estimation: {freqstr_from_cmor_attrs}."
+        )
 
         freqstr = freqstr_from_cmor_attrs
 
     else:
-
         # Take first element of list (other element are equal as checked above)
         # ---------------------------------------------------------------------
 
         freqstr = freqstr_list[0]
+
+    if freqstr_from_time_labels is None:
+        fallback_sources = []
+        if freqstr_from_cmor_attrs == freqstr:
+            fallback_sources.append("CMOR metadata")
+        bound_frequencies = [
+            freqstr_from_lower_time_bounds,
+            freqstr_from_upper_time_bounds,
+            freqstr_from_single_time_bound,
+            freqstr_from_two_time_bounds,
+        ]
+        if freqstr in bound_frequencies:
+            fallback_sources.append("time bounds")
+
+        logger.warning(
+            "Could not infer frequency from time labels; using %s from %s.",
+            freqstr,
+            " and ".join(fallback_sources),
+        )
 
     # Return
     # ------
@@ -1374,23 +1383,25 @@ def is_georeferenced(ds):
     # --------------------
 
     area_def_from_cf = geo._get_area_def_from_crs_cf(ds) is not None
-    area_def_from_crs_proj_str = \
+    area_def_from_crs_proj_str = (
         geo._get_area_def_from_crs_proj_str(ds) is not None
-    area_def_from_global_attrs = \
+    )
+    area_def_from_global_attrs = (
         geo._get_area_def_from_global_attrs(ds) is not None
+    )
 
     has_projection_information = (
-        area_def_from_cf or area_def_from_crs_proj_str or
-        area_def_from_global_attrs
+        area_def_from_cf
+        or area_def_from_crs_proj_str
+        or area_def_from_global_attrs
     )
 
     # Return area definitions by priority
     # -----------------------------------
 
     if (
-        (has_projection_coordinates(ds) or has_geographic_coordinates(ds)) and
-        has_projection_information
-    ):
+        has_projection_coordinates(ds) or has_geographic_coordinates(ds)
+    ) and has_projection_information:
         return True
     else:
         return False
@@ -1455,13 +1466,14 @@ def get_geographic_latlon_varnames(ds):
     # ---------------------------------------------
 
     # Get valid names
-    valid_lat_names = PYKU_RESOURCES.get_value('metadata',
-                                               'geographic_latitude')
+    valid_lat_names = PYKU_RESOURCES.get_value(
+        "metadata", "geographic_latitude"
+    )
 
     # Get other coordinate names, flatten the list of list to a list
     other_coord_names = [
         value
-        for key, value in PYKU_RESOURCES.load_resource('metadata').items()
+        for key, value in PYKU_RESOURCES.load_resource("metadata").items()
         if key != "geographic_latitude"
     ]
 
@@ -1478,13 +1490,14 @@ def get_geographic_latlon_varnames(ds):
     # ---------------------------------------------
 
     # Get valid names
-    valid_lon_names = PYKU_RESOURCES.get_value('metadata',
-                                               'geographic_longitude')
+    valid_lon_names = PYKU_RESOURCES.get_value(
+        "metadata", "geographic_longitude"
+    )
 
     # Get other coordinate names, flattten the list of list ot a list
     other_coord_names = [
         value
-        for key, value in PYKU_RESOURCES.load_resource('metadata').items()
+        for key, value in PYKU_RESOURCES.load_resource("metadata").items()
         if key != "geographic_longitude"
     ]
 
@@ -1540,13 +1553,14 @@ def get_projection_yx_varnames(ds):
     # ---------------------------------------------
 
     # Get valid names
-    valid_y_names = PYKU_RESOURCES.get_value('metadata',
-                                             'projection_coordinate_y')
+    valid_y_names = PYKU_RESOURCES.get_value(
+        "metadata", "projection_coordinate_y"
+    )
 
     # Get other coordinate names, flatten the list of list to a list
     other_coord_names = [
         value
-        for key, value in PYKU_RESOURCES.load_resource('metadata').items()
+        for key, value in PYKU_RESOURCES.load_resource("metadata").items()
         if key != "projection_coordinate_y"
     ]
 
@@ -1561,13 +1575,14 @@ def get_projection_yx_varnames(ds):
     # ---------------------------------------------
 
     # Get valid names
-    valid_x_names = PYKU_RESOURCES.get_value('metadata',
-                                             'projection_coordinate_x')
+    valid_x_names = PYKU_RESOURCES.get_value(
+        "metadata", "projection_coordinate_x"
+    )
 
     # Get other coordinate names, flattten the list of list ot a list
     other_coord_names = [
         value
-        for key, value in PYKU_RESOURCES.load_resource('metadata').items()
+        for key, value in PYKU_RESOURCES.load_resource("metadata").items()
         if key != "projection_coordinate_x"
     ]
 
@@ -1586,7 +1601,6 @@ def get_projection_yx_varnames(ds):
     # as the projection's y/x variable names.
 
     if x_name is None and y_name is None:
-
         lat_name, lon_name = get_geographic_latlon_varnames(ds)
 
         if has_geographic_coordinates(ds) is False:
@@ -1599,7 +1613,6 @@ def get_projection_yx_varnames(ds):
             return None, None
 
     else:
-
         return y_name, x_name
 
 
@@ -1629,13 +1642,13 @@ def get_geodata_varnames(ds):
         for var in list(ds.data_vars)
         if (
             (
-                has_geographic_coordinates(ds[var]) or
-                has_projection_coordinates(ds[var])
-            ) and
-            var not in PYKU_RESOURCES.get_value('metadata',
-                                                'spatial_vertices') and
-            var not in PYKU_RESOURCES.get_value('metadata',
-                                                'spatial_bounds')
+                has_geographic_coordinates(ds[var])
+                or has_projection_coordinates(ds[var])
+            )
+            and var
+            not in PYKU_RESOURCES.get_value("metadata", "spatial_vertices")
+            and var
+            not in PYKU_RESOURCES.get_value("metadata", "spatial_bounds")
         )
     ]
 
@@ -1773,6 +1786,4 @@ def to_netcdf(ds, output_file):
     Deprecated. This function has move dot :func:`pyku.magic.to_netcdf`.
     """
 
-    raise Exception(
-        "This function has moved to pyku `magic.to_netcdf`."
-    )
+    raise Exception("This function has moved to pyku `magic.to_netcdf`.")

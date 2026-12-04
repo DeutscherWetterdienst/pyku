@@ -200,6 +200,108 @@ def test_release_script_rejects_changelog_mismatch_before_sync(
     assert _remote_sha(repo, "github", "refs/heads/main") == github_main_before
 
 
+def test_release_script_requires_local_main_branch(
+    tmp_path: Path,
+) -> None:
+    repo = _make_release_repo(tmp_path)
+    _run_git(repo, "switch", "-c", "release/test")
+
+    result = _run_release(
+        repo,
+        "tag",
+        "--release-version",
+        "v1.2.1",
+    )
+
+    assert result.returncode != 0
+    assert "must run from local main" in result.stderr
+    assert not _remote_sha(repo, "gitlab", "refs/tags/v1.2.1")
+
+
+def test_release_script_preserves_dirty_worktree_and_stops(
+    tmp_path: Path,
+) -> None:
+    repo = _make_release_repo(tmp_path)
+    local_file = repo / ".playwright-mcp" / "state.json"
+    local_file.parent.mkdir()
+    local_file.write_text("user state\n", encoding="utf-8")
+
+    result = _run_release(
+        repo,
+        "tag",
+        "--release-version",
+        "v1.2.1",
+    )
+
+    assert result.returncode != 0
+    assert "preserve local changes" in result.stderr
+    assert "separate clean checkout or worktree" in result.stderr
+    assert local_file.read_text(encoding="utf-8") == "user state\n"
+    assert not _remote_sha(repo, "gitlab", "refs/tags/v1.2.1")
+
+
+def test_release_script_rejects_unexpected_remote_url(
+    tmp_path: Path,
+) -> None:
+    repo = _make_release_repo(tmp_path)
+    gitlab_remote = _run_git(repo, "remote", "get-url", "gitlab").stdout.strip()
+    _run_git(
+        repo, "remote", "set-url", "gitlab", "https://example.invalid/pyku.git"
+    )
+
+    result = _run_release(
+        repo,
+        "tag",
+        "--release-version",
+        "v1.2.1",
+    )
+
+    assert result.returncode != 0
+    assert "unexpected GitLab remote URL" in result.stderr
+    assert not _remote_sha(repo, gitlab_remote, "refs/tags/v1.2.1")
+
+
+def test_release_script_requires_confirmation_for_exact_main_commit(
+    tmp_path: Path,
+) -> None:
+    repo = _make_release_repo(tmp_path)
+    main_sha = _remote_sha(repo, "gitlab", "refs/heads/main")
+
+    result = _run_release(
+        repo,
+        "tag",
+        "--release-version",
+        "v1.2.1",
+        input_text="n\n",
+    )
+
+    assert result.returncode != 0
+    assert f"exact commit {main_sha}" in result.stdout + result.stderr
+    assert not _remote_sha(repo, "gitlab", "refs/tags/v1.2.1")
+
+
+@pytest.mark.parametrize("location", ["local", "gitlab", "github"])
+def test_release_script_refuses_existing_release_tag(
+    tmp_path: Path,
+    location: str,
+) -> None:
+    repo = _make_release_repo(tmp_path)
+    _run_git(repo, "tag", "-a", "v1.2.1", "HEAD", "-m", "Existing tag")
+    if location != "local":
+        _run_git(repo, "push", location, "v1.2.1")
+        _run_git(repo, "tag", "-d", "v1.2.1")
+
+    result = _run_release(
+        repo,
+        "tag",
+        "--release-version",
+        "v1.2.1",
+    )
+
+    assert result.returncode != 0
+    assert "tag v1.2.1 already exists" in result.stderr
+
+
 def test_release_script_stops_on_divergent_github_main(
     tmp_path: Path,
 ) -> None:

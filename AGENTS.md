@@ -40,6 +40,10 @@
 * Prefer composing established library APIs over duplicating conversions,
   metadata interpretation, algorithms, or validation. Preserve pyku's public
   interfaces and metadata requirements when integrating them.
+* For CF-calendar offsets and resampling, prefer xarray and cftime APIs. Preserve
+  the source calendar and datetime representation, including `CFTimeIndex`
+  when present, and test standard and nonstandard calendars when custom logic
+  is needed.
 * Check `pyproject.toml` before relying on a library. Do not assume a
   transitive or optional dependency is always available; justify and declare
   any new direct dependency rather than introducing it implicitly.
@@ -202,6 +206,23 @@ python -m http.server --directory _build/html/ --bind=$HOSTNAME
   linked.
 - When discussing a merge, remind the user which issues will close
   automatically. Do not close issues manually.
+
+## Explicit commit-and-push requests
+
+- Commit and push only when the user explicitly asks for both. Follow
+  `.opencode/skills/gitlab-contribution/SKILL.md`.
+- Before committing, run `flake8 pyku/`, `ruff check` on changed Python files,
+  `python -m pytest testing/ -v --tb=short` when tests apply, and
+  `git diff --check`. If a check is unavailable or has findings, report that
+  before committing; do not use autofix or modify unrelated files to hide
+  existing findings.
+- Stage only intended files and inspect the complete staged diff. Do not amend
+  or rewrite existing commits without permission.
+- Check the canonical GitLab remote and branch relationship before pushing.
+  Push only the topic branch and never force-push.
+- After a successful push, update the existing MR description with the commit
+  summary and verified checks. Preserve issue links, other relevant metadata,
+  and draft/ready state.
 
 ## Release workflow
 

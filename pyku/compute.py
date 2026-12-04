@@ -210,6 +210,39 @@ def calc_loess(
     ValueError
         If no sole georeferenced variable can be inferred, a reduction option
         is invalid, or LOESS cannot fit the available time series.
+
+    Examples
+    --------
+    Fit a short monthly time series by disabling resampling and choosing a
+    span that is appropriate for its 12 observations:
+
+    .. ipython::
+
+       In [0]: import numpy as np
+          ...: import pandas as pd
+          ...: import xarray as xr
+          ...: from pyku.compute import calc_loess
+          ...:
+          ...: time = pd.date_range('2000-01-01', periods=12, freq='MS')
+          ...: values = np.array([
+          ...:     1.0, 1.3, 1.1, 1.8, 2.0, 1.7,
+          ...:     2.4, 2.6, 2.3, 3.0, 3.2, 3.1,
+          ...: ])
+          ...: ds = xr.Dataset(
+          ...:     {'tas': ('time', values)}, coords={'time': time}
+          ...: )
+          ...: result = calc_loess(
+          ...:     ds, var='tas', frequency=None, span=0.5
+          ...: )
+
+    The result contains the fitted trend and its lower and upper confidence
+    bounds:
+
+    .. ipython::
+
+       In [1]: result[
+          ...:     ['tas_loess', 'tas_loess_lower', 'tas_loess_upper']
+          ...: ].isel(time=0)
     """
     from pyku import geo, meta
     from pyku.loess import _wrap_loess

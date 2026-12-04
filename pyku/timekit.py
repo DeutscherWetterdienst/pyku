@@ -4,12 +4,110 @@
 Functions for dealing with time
 """
 
+from collections.abc import Sequence
+from datetime import timedelta
+from typing import Any
+
 import xarray as xr
-from pyku import PYKU_RESOURCES, logger
+from pyku import logger
+
+
+def _bounds_for_end_labels(
+    time_labels: Sequence[Any],
+    frequency: str,
+    calendar: str,
+    use_cftime: bool,
+) -> tuple[list[Any], list[Any]]:
+    """Return interval edges for bins whose labels mark interval ends."""
+
+    lower: list[Any] = []
+    upper: list[Any] = []
+
+    import numpy as np
+
+    for label in time_labels:
+        bin_ends = xr.date_range(
+            calendar=calendar,
+            end=label,
+            freq=frequency,
+            periods=2,
+            use_cftime=use_cftime,
+        )
+        one_day = (
+            np.timedelta64(1, "D")
+            if isinstance(label, np.datetime64)
+            else timedelta(days=1)
+        )
+        lower.append(bin_ends[0] + one_day)
+        upper.append(bin_ends[1] + one_day)
+
+    return lower, upper
+
+
+def _bounds_for_start_labels(
+    time_labels: Sequence[Any],
+    frequency: str,
+    calendar: str,
+    use_cftime: bool,
+) -> list[list[Any]]:
+    """Return interval edges for labels that mark interval starts."""
+
+    bounds: list[list[Any]] = []
+    for label in time_labels:
+        interval = xr.date_range(
+            calendar=calendar,
+            start=label,
+            freq=frequency,
+            periods=2,
+            use_cftime=use_cftime,
+        )
+        bounds.append([interval[0], interval[1]])
+
+    return bounds
+
+
+def _convert_time_bounds(
+    bounds: Sequence[Sequence[Any]],
+    calendar: str,
+    align_on: str | None,
+    use_cftime: bool,
+) -> list[list[Any]]:
+    """Convert each time-bound pair while preserving its row position."""
+
+    import pandas as pd
+
+    converted_bounds: list[list[Any]] = []
+    for row in bounds:
+        converted_row = []
+        for value in row:
+            if calendar == "noleap":
+                endpoint = value
+                if not hasattr(endpoint, "month"):
+                    endpoint = pd.Timestamp(endpoint)
+                if endpoint.month == 2 and endpoint.day == 29:
+                    value = endpoint.replace(month=3, day=1)
+
+            endpoint = xr.DataArray(
+                [0],
+                dims=["time"],
+                coords={"time": [value]},
+            ).convert_calendar(
+                calendar,
+                missing=None,
+                align_on=align_on,
+                use_cftime=use_cftime,
+            )
+            if endpoint.time.size != 1:
+                raise ValueError(
+                    f"Could not convert time bound {value!r} to {calendar}"
+                )
+            converted_row.append(endpoint.time.values[0])
+        converted_bounds.append(converted_row)
+
+    return converted_bounds
 
 
 def date_range(*args, **kwargs):
-
     """
     This function is deprecated as its functionality has been integrated into
     the :func:`xarray.date_range` function, which follows the same conventions.
@@ -52,7 +150,8 @@ def resample_datetimes(
     complete : bool, default False
         Filter groups with incomplete datetimes when True.
     data_frequency : str, optional
-        Source data frequency. If omitted, infer it from the dataset.
+        Source data frequency. If omitted, infer it from the dataset. When
+        supplied, it is also used to check completeness.
 
     Notes
     -----
@@ -79,6 +178,7 @@ def resample_datetimes(
 
     from metpy.units import units
     from pandas.tseries.frequencies import to_offset
+    from pandas.tseries.offsets import MonthEnd, QuarterEnd, Week, YearEnd
 
     import pyku.meta as meta
 
@@ -92,32 +192,28 @@ def resample_datetimes(
     # ------------------
 
     if data_frequency is None:
-        data_frequency = meta.get_frequency(ds, dtype='freqstr')
-        data_frequency_offset = meta.get_frequency(
-            ds,
-            dtype='DateOffset',
-        )
-    else:
-        data_frequency_offset = to_offset(data_frequency)
+        data_frequency = meta.get_frequency(ds, dtype="freqstr")
+    data_frequency_offset = to_offset(data_frequency)
+    use_cftime = isinstance(ds.indexes["time"], xr.CFTimeIndex)
 
     # Edge case
     # ---------
 
-    if (to_offset(frequency) == data_frequency_offset and how != 'sum'):
+    if to_offset(frequency) == data_frequency_offset and how != "sum":
         logger.debug("Dataset already at resampling frequency. Doing nothing")
         return ds
 
     # Determine the type of CMOR outputs
     # ----------------------------------
 
-    is_1hourly_output = to_offset(frequency) == to_offset('1h')
-    is_3hourly_output = to_offset(frequency) == to_offset('3h')
-    is_6hourly_output = to_offset(frequency) == to_offset('6h')
-    is_12hourly_output = to_offset(frequency) == to_offset('12h')
-    is_daily_output = to_offset(frequency) == to_offset('1D')
-    is_monthly_output = to_offset(frequency) == to_offset('1MS')
-    is_seasonal_output = to_offset(frequency) == to_offset('QS-DEC')
-    is_yearly_output = to_offset(frequency) == to_offset('1YS')
+    is_1hourly_output = to_offset(frequency) == to_offset("1h")
+    is_3hourly_output = to_offset(frequency) == to_offset("3h")
+    is_6hourly_output = to_offset(frequency) == to_offset("6h")
+    is_12hourly_output = to_offset(frequency) == to_offset("12h")
+    is_daily_output = to_offset(frequency) == to_offset("1D")
+    is_monthly_output = to_offset(frequency) == to_offset("1MS")
+    is_seasonal_output = to_offset(frequency) == to_offset("QS-DEC")
+    is_yearly_output = to_offset(frequency) == to_offset("1YS")
 
     # Filter data for incomplete datetimes
     # ------------------------------------
@@ -126,7 +222,27 @@ def resample_datetimes(
     # missing day, the whole month is taken out from the dataset
 
     if complete is True:
-        ds = filter_incomplete_datetimes(ds, frequency=frequency)
+        if meta.get_time_bounds(ds) is None:
+            ds = ds.assign(
+                {
+                    "time_bnds": (
+                        ["time", "bnds"],
+                        _bounds_for_start_labels(
+                            ds.time.values,
+                            data_frequency,
+                            ds.time.dt.calendar,
+                            use_cftime,
+                        ),
+                    )
+                }
+            )
+            ds.coords["time"].attrs["bounds"] = "time_bnds"
+
+        ds = filter_incomplete_datetimes(
+            ds,
+            frequency=frequency,
+            data_frequency=data_frequency,
+        )
 
     # Keep attributes accross operations
     # ----------------------------------
@@ -143,20 +259,23 @@ def resample_datetimes(
     time_dependent_varnames = meta.get_time_dependent_varnames(ds)
     time_bounds_varname = meta.get_time_bounds_varname(ds)
 
-    if time_bounds_varname is None:
-        time_bounds_varname = []
+    time_bounds_varnames = (
+        {time_bounds_varname} if time_bounds_varname is not None else set()
+    )
 
     other_time_dependent_varnames = [
-        varname for varname in time_dependent_varnames
+        varname
+        for varname in time_dependent_varnames
         if varname not in geodata_varnames
-        and varname not in time_bounds_varname
+        and varname not in time_bounds_varnames
     ]
 
     other_varnames = [
-        varname for varname in ds.data_vars
-        if varname not in geodata_varnames and
-        varname not in time_dependent_varnames and
-        varname not in time_bounds_varname
+        varname
+        for varname in ds.data_vars
+        if varname not in geodata_varnames
+        and varname not in time_dependent_varnames
+        and varname not in time_bounds_varnames
     ]
 
     ds_out = ds.drop_vars(other_varnames)
@@ -170,32 +289,46 @@ def resample_datetimes(
             frequency=data_frequency,
         )
 
-    time_bnds_lower = meta.get_time_bounds(ds_out, which='lower')
+    output_bounds_name = time_bounds_varname or "time_bnds"
+    time_bnds_lower = meta.get_time_bounds(ds_out, which="lower")
+    intervals = meta.get_time_intervals(ds_out)
+    if intervals is not None:
+        intervals = intervals.assign_coords(time=time_bnds_lower)
+    if output_bounds_name in ds_out.variables:
+        ds_out = ds_out.drop_vars(output_bounds_name)
     ds_out = ds_out.assign_coords({"time": time_bnds_lower})
+    ds_out.coords["time"].attrs["bounds"] = output_bounds_name
+
+    time_presence = None
+    if complete:
+        time_presence = (
+            xr.ones_like(ds_out.coords["time"], dtype=bool)
+            .resample(time=frequency)
+            .count()
+            .fillna(0)
+            .astype(bool)
+        )
 
     # Resample
     # --------
 
-    if how in ['mean']:
+    if how in ["mean"]:
         ds_out = ds_out.resample(time=frequency).mean()
 
-    elif how in ['min', 'minimum']:
+    elif how in ["min", "minimum"]:
         ds_out = ds_out.resample(time=frequency).min()
 
-    elif how in ['max', 'maximum']:
+    elif how in ["max", "maximum"]:
         ds_out = ds_out.resample(time=frequency).max()
 
-    elif how in ['sum']:
-
+    elif how in ["sum"]:
         # Loop over all geodata and integrate
         # -----------------------------------
 
         for var in meta.get_geodata_varnames(ds_out):
-
             # Get time intervals, quantify
             # ----------------------------
 
-            intervals = meta.get_time_intervals(ds_out)
             da = ds_out[var].metpy.quantify()
 
             # If the value is in 1/second, integrate over time
@@ -203,9 +336,10 @@ def resample_datetimes(
 
             dimensionality = da.metpy.unit_array.dimensionality
 
-            if '[time]' in dict(dimensionality) and \
-                    dimensionality['[time]'] == -1:
-
+            if intervals is not None and (
+                "[time]" in dict(dimensionality)
+                and dimensionality["[time]"] == -1
+            ):
                 da = da * intervals.interval * units.seconds
 
             # Dequantify, rename, replace old var with new variable
@@ -213,8 +347,7 @@ def resample_datetimes(
 
             da = da.metpy.dequantify().rename(var)
             ds_out = xr.merge(
-                [ds_out.drop_vars(var), da],
-                compat='no_conflicts'
+                [ds_out.drop_vars(var), da], compat="no_conflicts"
             )
 
         ds_out = ds_out.resample(time=frequency).sum(min_count=1)
@@ -222,15 +355,17 @@ def resample_datetimes(
     else:
         raise Exception(f"{how} is not defined")
 
+    if time_presence is not None:
+        ds_out = ds_out.where(time_presence, drop=True)
+
     # Sanity check
     # ------------
 
     for varname in geodata_varnames + other_time_dependent_varnames:
-
-        if 'time' not in ds[varname].dims:
-
-            message = \
+        if "time" not in ds[varname].dims:
+            message = (
                 f"{varname} has no dependence on time and cannot be resampled"
+            )
             raise Exception(message)
 
     # After resampling, apply cell_methods
@@ -242,71 +377,73 @@ def resample_datetimes(
     # is thrown.
 
     for varname in geodata_varnames + other_time_dependent_varnames:
-
-        cell_methods = ds[varname].attrs.get('cell_methods')
+        cell_methods = ds[varname].attrs.get("cell_methods")
         dimensionality = ds[varname].metpy.unit_array.dimensionality
 
         output_cell_methods = None
 
-        if how in ['mean']:
-
+        if how in ["mean"]:
             if cell_methods is not None:
+                is_daily_input = to_offset(data_frequency) == to_offset("1D")
 
-                is_daily_input = to_offset(data_frequency) == to_offset('1D')
+                if (
+                    "[time]" in dict(dimensionality)
+                    and dimensionality["[time]"] == -1
+                ):
+                    output_cell_methods = "time: mean"
 
-                if '[time]' in dict(dimensionality) and \
-                        dimensionality['[time]'] == -1:
-                    output_cell_methods = 'time: mean'
+                elif cell_methods in ["time: point"]:
+                    output_cell_methods = "time: mean"
 
-                elif cell_methods in ['time: point']:
-                    output_cell_methods = 'time: mean'
+                elif (
+                    cell_methods in ["time: maximum"]
+                    and is_daily_input
+                    and is_monthly_output
+                ):
+                    output_cell_methods = (
+                        "time: maximum within days time: mean over days"
+                    )
 
-                elif (cell_methods in ['time: maximum'] and
-                      is_daily_input and
-                      is_monthly_output):
+                elif (
+                    cell_methods in ["time: minimum"]
+                    and is_daily_input
+                    and is_monthly_output
+                ):
+                    output_cell_methods = (
+                        "time: minimum within days time: mean over days"
+                    )
 
-                    output_cell_methods =\
-                        'time: maximum within days time: mean over days'
+                elif (
+                    cell_methods in ["time: sum"]
+                    and is_daily_input
+                    and is_monthly_output
+                ):
+                    output_cell_methods = (
+                        "time: sum within days time: mean over days"
+                    )
 
-                elif (cell_methods in ['time: minimum'] and
-                      is_daily_input and
-                      is_monthly_output):
-
-                    output_cell_methods = \
-                        'time: minimum within days time: mean over days'
-
-                elif (cell_methods in ['time: sum'] and
-                      is_daily_input and
-                      is_monthly_output):
-
-                    output_cell_methods = \
-                        'time: sum within days time: mean over days'
-
-        elif how in ['min', 'minimum']:
+        elif how in ["min", "minimum"]:
             message = f"{varname}: min not implemented"
             logger.warning(message)
 
-        elif how in ['max', 'maximum']:
+        elif how in ["max", "maximum"]:
             message = f"{varname}: max not implemented"
             logger.warning(message)
 
-        elif how in ['sum']:
-            output_cell_methods = 'time: sum'
+        elif how in ["sum"]:
+            output_cell_methods = "time: sum"
 
     if output_cell_methods is not None:
-        message = \
-            f"{varname}: Setting 'cell_methods' to {output_cell_methods}."
+        message = f"{varname}: Setting 'cell_methods' to {output_cell_methods}."
         logger.info(message)
 
-        ds_out[varname].attrs['cell_methods'] = output_cell_methods
+        ds_out[varname].attrs["cell_methods"] = output_cell_methods
 
     else:
-
-        if ds_out.attrs.get('cell_methods') is not None:
-            del ds_out.attrs['cell_methods']
+        if ds_out.attrs.get("cell_methods") is not None:
+            del ds_out.attrs["cell_methods"]
             message = (
-                f"{varname}: Removing 'cell_methods' attribute after "
-                "resampling"
+                f"{varname}: Removing 'cell_methods' attribute after resampling"
             )
             logger.info(message)
 
@@ -316,97 +453,88 @@ def resample_datetimes(
     # After resampling datetimes, add other variables back to dataset
     # ---------------------------------------------------------------
 
-    ds_out = xr.merge(
-        [ds_out, ds[other_varnames]],
-        compat='no_conflicts'
-    )
+    ds_out = xr.merge([ds_out, ds[other_varnames]], compat="no_conflicts")
+    if output_bounds_name in ds_out.variables:
+        ds_out = ds_out.drop_vars(output_bounds_name)
 
     # Determine lower and upper bounds
     # --------------------------------
 
-    # The lower bounds are calculated from the data lower bound and the number
-    # of datetimes in the dataset. For cftime, the type is determined from the
-    # first time stamp in the data.
+    time_labels = ds_out.coords["time"].values
+    output_offset = to_offset(frequency)
 
-    time_bnds_lower = xr.date_range(
-        calendar=ds.time.dt.calendar,
-        start=time_bnds_lower[0],
-        freq=frequency,
-        periods=len(ds_out.coords['time'].data)
-    )
-
-    # Create an empty DataArray without data for resampling
-    # -----------------------------------------------------
-
-    time_bnds_lower = xr.DataArray(
-        None, dims=('time',), coords={'time': time_bnds_lower}
-    )
-
-    # The upper bounds are calculated from the data lower bound and the number
-    # of datetimes in the dataset + 1. The first datetime is then removed. For
-    # cftime, the type is determined from the first time stamp in the data.
-
-    time_bnds_upper = xr.date_range(
-        calendar=ds.time.dt.calendar,
-        start=time_bnds_lower.time.values[0],
-        freq=frequency,
-        periods=len(ds_out.coords['time'].data)+1
-    )
-
-    time_bnds_upper = xr.DataArray(
-        None, dims=('time',), coords={'time': time_bnds_upper[1:]}
-    )
+    if isinstance(output_offset, (MonthEnd, QuarterEnd, Week, YearEnd)):
+        time_bnds_lower, time_bnds_upper = _bounds_for_end_labels(
+            time_labels,
+            frequency,
+            ds.time.dt.calendar,
+            use_cftime,
+        )
+        ds_out = ds_out.assign_coords({"time": time_bnds_lower})
+    else:
+        # Resampled output labels mark the starts of their intervals.
+        time_bnds_lower = time_labels
+        time_bnds = _bounds_for_start_labels(
+            time_bnds_lower,
+            frequency,
+            ds.time.dt.calendar,
+            use_cftime,
+        )
+        time_bnds_upper = [bounds[1] for bounds in time_bnds]
 
     # Determine lower and higher time bounds
     # --------------------------------------
 
     time_bnds = [
-         [ts_left, ts_right]
-         for ts_left, ts_right
-         in zip(time_bnds_lower.time.values, time_bnds_upper.time.values)
+        [ts_left, ts_right]
+        for ts_left, ts_right in zip(
+            time_bnds_lower, time_bnds_upper, strict=True
+        )
     ]
 
     # Assign time bounds to dataset
     # -----------------------------
 
-    ds_out = ds_out.assign(time_bnds=(['time', 'bnds'], time_bnds))
-    ds_out.coords['time'].attrs['bounds'] = 'time_bnds'
+    ds_out = ds_out.assign({output_bounds_name: (["time", "bnds"], time_bnds)})
+    ds_out.coords["time"].attrs["bounds"] = output_bounds_name
 
     if is_1hourly_output:
-        ds_out.attrs['frequency'] = '1hr'
+        ds_out.attrs["frequency"] = "1hr"
 
     elif is_3hourly_output:
-        ds_out.attrs['frequency'] = '3hr'
+        ds_out.attrs["frequency"] = "3hr"
 
     elif is_6hourly_output:
-        ds_out.attrs['frequency'] = '6hr'
+        ds_out.attrs["frequency"] = "6hr"
 
     elif is_12hourly_output:
-        ds_out.attrs['frequency'] = '12hr'
+        ds_out.attrs["frequency"] = "12hr"
 
     elif is_daily_output:
-        ds_out.attrs['frequency'] = 'day'
+        ds_out.attrs["frequency"] = "day"
 
     elif is_monthly_output:
-        ds_out.attrs['frequency'] = 'mon'
+        ds_out.attrs["frequency"] = "mon"
 
     elif is_seasonal_output:
-        ds_out.attrs['frequency'] = 'sem'
+        ds_out.attrs["frequency"] = "sem"
 
     elif is_yearly_output:
-        ds_out.attrs['frequency'] = 'year'
+        ds_out.attrs["frequency"] = "year"
 
     else:
         message = f"frequency {frequency} not a CMOR standard."
         logger.warning(message)
 
-        ds_out.attrs['frequency'] = to_offset(frequency).freqstr
+        ds_out.attrs["frequency"] = to_offset(frequency).freqstr
 
     return ds_out
 
 
-def to_gregorian_calendar(ds, add_missing=False):
-
+def to_gregorian_calendar(
+    ds: xr.Dataset,
+    add_missing: bool = False,
+) -> xr.Dataset:
     """
     Process the calendar
 
@@ -435,12 +563,13 @@ def to_gregorian_calendar(ds, add_missing=False):
     import numpy as np
 
     import xarray as xr
+    from pyku import meta
 
     # Set the aling_on option to year for 306_day calendar
     # ----------------------------------------------------
 
-    if ds.time.dt.calendar == '360_day':
-        align_on = 'year'
+    if ds.time.dt.calendar == "360_day":
+        align_on = "year"
     else:
         align_on = None
 
@@ -449,8 +578,7 @@ def to_gregorian_calendar(ds, add_missing=False):
 
     ds_out = ds.copy()
 
-    if ds.time.dt.calendar == 'proleptic_gregorian':
-
+    if ds.time.dt.calendar == "proleptic_gregorian":
         logger.info(
             "Dataset already with a proleptic_gregorian calendar. "
             "Doing nothing."
@@ -460,96 +588,160 @@ def to_gregorian_calendar(ds, add_missing=False):
     # Check the calendar convert to gegorian
     # --------------------------------------
 
-    if ds.time.dt.calendar in ['noleap', '360_day']:
-
+    if ds.time.dt.calendar in ["noleap", "360_day"]:
         ds_out = ds.convert_calendar(
-            'proleptic_gregorian',
+            "proleptic_gregorian",
             missing=np.nan if add_missing else None,
             align_on=align_on,
-            use_cftime=False
+            use_cftime=False,
         )
 
     # Do the same for time_bnds if it is present in the dataset
     # ---------------------------------------------------------
 
-    time_bounds_exist = any(
-        elem in ds.keys() for elem in
-        PYKU_RESOURCES.get_value('metadata', 'temporal_bounds')
-    )
+    time_bounds_varname = meta.get_time_bounds_varname(ds)
 
-    if time_bounds_exist:
+    if time_bounds_varname is not None:
+        time_bounds = ds[time_bounds_varname]
+        if add_missing and ds.time.dt.calendar in ["noleap", "360_day"]:
 
-        # Check the type on the lower bound of the first time bound
-        # ---------------------------------------------------------
-
-        if ds.time_bnds.dt.calendar not in ['noleap', '360_day']:
-
-            message = (
-                "Calendar shall be 'noleap' or '360_day'. "
-                f"{ds.time_bnds.dt.calendar} is not supported."
-            )
-            raise Exception(message)
-
-        if ds.time_bnds.dt.calendar in ['noleap', '360_day']:
-
-            # Generate xarray Datarrays with lower and upper time bounds
-            # ----------------------------------------------------------
-
-            lower_time_bounds = xr.DataArray(
-                None,
-                dims=["time"],
-                coords={
-                    "time": ds.time_bnds[:, 0].values,
-                },
-            )
-
-            upper_time_bounds = xr.DataArray(
-                None,
-                dims=["time"],
-                coords={
-                    "time": ds.time_bnds[:, 1].values,
-                },
-            )
-
-            # Convert to propleptic gregorian calendar
-            # ----------------------------------------
-
-            lower_time_bounds = lower_time_bounds.convert_calendar(
-                'proleptic_gregorian',
-                missing=np.nan if add_missing else None,
-                align_on=align_on,
-                use_cftime=False
-            )
-
-            upper_time_bounds = upper_time_bounds.convert_calendar(
-                'proleptic_gregorian',
-                missing=np.nan if add_missing else None,
-                align_on=align_on,
-                use_cftime=False
-            )
-
-            # Set new time bounds
-            # -------------------
-
-            time_bnds = [
-                [lower, upper]
-                for (lower, upper)
-                in zip(
-                    lower_time_bounds.time.values,
-                    upper_time_bounds.time.values
+            def as_numpy_timedelta(offset: Any) -> np.timedelta64:
+                if isinstance(offset, np.timedelta64):
+                    return offset.astype("timedelta64[ns]")
+                return np.timedelta64(
+                    round(offset.total_seconds() * 1_000_000_000),
+                    "ns",
                 )
+
+            converted_source_times = ds.time.convert_calendar(
+                "proleptic_gregorian",
+                missing=None,
+                align_on=align_on,
+                use_cftime=False,
+            ).time.values
+            output_indices = ds_out.indexes["time"].get_indexer(
+                converted_source_times
+            )
+            if np.any(output_indices < 0):
+                raise ValueError(
+                    "Could not match converted source time labels to output "
+                    "time labels"
+                )
+            source_indices: list[int | None] = [
+                None for _ in ds_out.time.values
             ]
+            converted_bounds: list[list[Any] | None] = [
+                None for _ in ds_out.time.values
+            ]
+            endpoint_bounds = _convert_time_bounds(
+                time_bounds.values,
+                "proleptic_gregorian",
+                align_on,
+                use_cftime=False,
+            )
+            for source_index, output_index in enumerate(output_indices):
+                output_index = int(output_index)
+                source_indices[output_index] = source_index
+                converted_bounds[output_index] = endpoint_bounds[source_index]
 
-            # Assign new time boundaries
-            # --------------------------
+            inserted_groups: list[list[int]] = []
+            for output_index, bounds_row in enumerate(converted_bounds):
+                if bounds_row is not None:
+                    continue
+                if (
+                    not inserted_groups
+                    or output_index != inserted_groups[-1][-1] + 1
+                ):
+                    inserted_groups.append([])
+                inserted_groups[-1].append(output_index)
 
-            ds_out['time_bnds'].values = time_bnds
+            for inserted_group in inserted_groups:
+                first = inserted_group[0]
+                last = inserted_group[-1]
+                if first == 0 or last + 1 == len(converted_bounds):
+                    inserted_labels = [
+                        ds_out.time.values[index] for index in inserted_group
+                    ]
+                    raise ValueError(
+                        "Cannot determine bounds for inserted time labels "
+                        f"{inserted_labels!r}"
+                    )
+
+                template_source = source_indices[first - 1]
+                assert template_source is not None
+                source_label = ds.time.values[template_source]
+                lower_offset = (
+                    time_bounds.values[template_source][0] - source_label
+                )
+                upper_offset = (
+                    time_bounds.values[template_source][1] - source_label
+                )
+                for output_index in inserted_group:
+                    target_label = ds_out.time.values[output_index]
+                    converted_bounds[output_index] = [
+                        target_label + as_numpy_timedelta(lower_offset),
+                        target_label + as_numpy_timedelta(upper_offset),
+                    ]
+
+            inserted_bounds = [
+                converted_bounds[output_index]
+                for group in inserted_groups
+                for output_index in group
+            ]
+            for output_index, source_index in enumerate(source_indices):
+                if source_index is None:
+                    continue
+                source_bounds = converted_bounds[output_index]
+                assert source_bounds is not None
+                overlaps_inserted_bounds = any(
+                    source_bounds[0] < inserted_row[1]
+                    and source_bounds[1] > inserted_row[0]
+                    for inserted_row in inserted_bounds
+                    if inserted_row is not None
+                )
+                if not overlaps_inserted_bounds:
+                    continue
+
+                source_label = ds.time.values[source_index]
+                target_label = converted_source_times[source_index]
+                lower_offset = (
+                    time_bounds.values[source_index][0] - source_label
+                )
+                upper_offset = (
+                    time_bounds.values[source_index][1] - source_label
+                )
+                converted_bounds[output_index] = [
+                    target_label + as_numpy_timedelta(lower_offset),
+                    target_label + as_numpy_timedelta(upper_offset),
+                ]
+        else:
+            converted_bounds = _convert_time_bounds(
+                time_bounds.values,
+                "proleptic_gregorian",
+                align_on,
+                use_cftime=False,
+            )
+        converted_bounds = xr.DataArray(
+            converted_bounds,
+            dims=time_bounds.dims,
+            attrs=time_bounds.attrs,
+        )
+        if time_bounds_varname in ds_out.coords:
+            ds_out = ds_out.assign_coords(
+                {time_bounds_varname: converted_bounds}
+            )
+        else:
+            ds_out[time_bounds_varname] = converted_bounds
+        ds_out.time.attrs["bounds"] = time_bounds_varname
 
     return ds_out
 
 
-def to_calendar(ds, calendar=None, add_missing=False):
-
+def to_calendar(
+    ds: xr.Dataset,
+    calendar: str | None = None,
+    add_missing: bool = False,
+) -> xr.Dataset:
     """
     Process the calendar
 
@@ -578,6 +770,7 @@ def to_calendar(ds, calendar=None, add_missing=False):
     """
 
     import xarray as xr
+    from pyku import meta
 
     # Prepare copy
     # ------------
@@ -589,21 +782,12 @@ def to_calendar(ds, calendar=None, add_missing=False):
     # Check the calendar convert to gegorian
     # --------------------------------------
 
-    if calendar in ['noleap'] and data_calendar in ['proleptic_gregorian']:
+    if calendar in ["noleap"] and data_calendar in ["proleptic_gregorian"]:
+        ds_out = ds.convert_calendar("noleap", missing=None, use_cftime=True)
 
+    elif calendar in ["360_day"] and data_calendar in ["proleptic_gregorian"]:
         ds_out = ds.convert_calendar(
-            'noleap',
-            missing=None,
-            use_cftime=True
-        )
-
-    elif calendar in ['360_day'] and data_calendar in ['proleptic_gregorian']:
-
-        ds_out = ds.convert_calendar(
-            '360_day',
-            missing=None,
-            use_cftime=True,
-            align_on='year'
+            "360_day", missing=None, use_cftime=True, align_on="year"
         )
 
     else:
@@ -615,87 +799,34 @@ def to_calendar(ds, calendar=None, add_missing=False):
     # Do the same for time_bnds if it is present in the dataset
     # ---------------------------------------------------------
 
-    if 'time_bnds' in ds.keys():
+    time_bounds_varname = meta.get_time_bounds_varname(ds)
 
-        # Generate xarray Datarrays with lower and upper time bounds
-        # ----------------------------------------------------------
-
-        lower_time_bounds = xr.DataArray(
-            None,
-            dims=["time"],
-            coords={
-                "time": ds.time_bnds[:, 0].values,
-            },
+    if time_bounds_varname is not None:
+        time_bounds = ds_out[time_bounds_varname]
+        align_on = "year" if calendar == "360_day" else None
+        converted_values = _convert_time_bounds(
+            time_bounds.values,
+            calendar,
+            align_on,
+            use_cftime=True,
         )
-
-        upper_time_bounds = xr.DataArray(
-            None,
-            dims=["time"],
-            coords={
-                "time": ds.time_bnds[:, 1].values,
-            },
+        converted_bounds = xr.DataArray(
+            converted_values,
+            dims=time_bounds.dims,
+            attrs=time_bounds.attrs,
         )
-
-        if calendar in ['noleap'] and data_calendar in ['proleptic_gregorian']:
-
-            lower_time_bounds = lower_time_bounds.convert_calendar(
-                'noleap',
-                missing=None,
-                use_cftime=True
+        if time_bounds_varname in ds_out.coords:
+            ds_out = ds_out.assign_coords(
+                {time_bounds_varname: converted_bounds}
             )
-
-            upper_time_bounds = upper_time_bounds.convert_calendar(
-                'noleap',
-                missing=None,
-                use_cftime=True
-            )
-
-        elif calendar in ['360_day'] \
-                and data_calendar in ['proleptic_gregorian']:
-
-            lower_time_bounds = lower_time_bounds.convert_calendar(
-                '360_day',
-                missing=None,
-                use_cftime=True,
-                align_on='year'
-            )
-
-            upper_time_bounds = upper_time_bounds.convert_calendar(
-                'noleap',
-                missing=None,
-                use_cftime=True,
-                align_on='year'
-            )
-
         else:
-            message = (
-                f"convertion from {data_calendar} to {calendar} not "
-                "implemented."
-            )
-            raise Exception(message)
-
-        # Set new time bounds
-        # -------------------
-
-        time_bnds = [
-            [lower, upper]
-            for (lower, upper)
-            in zip(
-                lower_time_bounds.time.values,
-                upper_time_bounds.time.values
-            )
-        ]
-
-        # Assign new time boundaries
-        # --------------------------
-
-        ds_out['time_bnds'].values = time_bnds
+            ds_out[time_bounds_varname] = converted_bounds
+        ds_out.time.attrs["bounds"] = time_bounds_varname
 
     return ds_out
 
 
 def select_common_datetimes(ds1, ds2):
-
     """
     Select the datetimes common to both datasets.
 
@@ -715,18 +846,18 @@ def select_common_datetimes(ds1, ds2):
     # Drop entries with no data
     # -------------------------
 
-    ds1 = ds1.dropna('time', how='all')
-    ds2 = ds2.dropna('time', how='all')
+    ds1 = ds1.dropna("time", how="all")
+    ds2 = ds2.dropna("time", how="all")
 
     # Available model datetimes
     # -------------------------
 
-    ds1_times = list(ds1.coords['time'].values)
+    ds1_times = list(ds1.coords["time"].values)
 
     # Available observation datetimes
     # -------------------------------
 
-    ds2_times = list(ds2.coords['time'].values)
+    ds2_times = list(ds2.coords["time"].values)
 
     # Find intersection of model and observation datetimes
     # ----------------------------------------------------
@@ -748,39 +879,45 @@ def select_common_datetimes(ds1, ds2):
     return ds1.sel(time=intersection), ds2.sel(time=intersection)
 
 
-def filter_incomplete_datetimes(ds, frequency=None, freq_resampled=None):
+def filter_incomplete_datetimes(
+    ds: xr.Dataset,
+    frequency: str | None = None,
+    freq_resampled: str | None = None,
+    data_frequency: str | None = None,
+) -> xr.Dataset:
+    """Filter dataset for incomplete time intervals.
 
-    """
-    Filter dataset for incomplete datetimes.
-
-    **Use case 1**
-
+    Use case 1
+    ----------
     When analyzing hourly data to calculate daily averages, it is crucial to
-    address instances where hourly data is incomplete. For instance, if the
-    dataset begins at 2010-04-07T01:00 instead of 2010-04-07T00:00, the entire
-    day of 2010-04-07 should be excluded from the analysis.
+    address incomplete data. If the dataset begins at 2010-04-07T01:00 instead
+    of 2010-04-07T00:00, exclude the entire day of 2010-04-07.
 
-    **Use case 2**
+    Use case 2
+    ----------
+    When analyzing hourly data to compute daily averages, account for missing
+    hourly timestamps. For example, if any hourly data is missing from
+    2010-04-07, exclude that entire day.
 
-    In the analysis of hourly data for computing daily averages, it is crucial
-    to account for instances of incomplete hourly data. For example, if the
-    dataset starts at 2010-04-07T01:00 rather than 2010-04-07T00:00, it's
-    necessary to exclude the entire day of 2010-04-07 from the analysis.
+    Parameters
+    ----------
+    ds : xarray.Dataset
+        Input dataset.
+    frequency : str, optional
+        Resampling frequency, such as ``1H`` or ``1D``.
+    freq_resampled : str, optional
+        Deprecated alias for ``frequency``.
+    data_frequency : str, optional
+        Expected source-data frequency. If omitted, infer it from the dataset.
 
-    Arguments:
+    Returns
+    -------
+    xarray.Dataset
+        Dataset filtered to complete intervals.
 
-        ds (:class:`xarray.Dataset`): The input dataset.
-
-        frequency (str):
-            Resampling frequency string (e.g. ``1H``, ``1D``).
-
-        freq_resampled (str): Deprecated. Do not use.
-
-    Returns:
-        :class:`xarray.Dataset`: Dataset filtered for partial data.
-
-    References:
-        https://pandas.pydata.org/pandas-docs/stable/user_guide/timeseries.html#offset-aliases
+    References
+    ----------
+    https://pandas.pydata.org/pandas-docs/stable/user_guide/timeseries.html
     """
 
     import xarray as xr
@@ -789,11 +926,13 @@ def filter_incomplete_datetimes(ds, frequency=None, freq_resampled=None):
 
     if freq_resampled is not None and frequency is not None:
         raise Exception(
-            "Use parameter 'frequency' and set 'freq_resampled to None'")
+            "Use parameter 'frequency' and set 'freq_resampled to None'"
+        )
 
     if freq_resampled is not None:
-        logger.warning("'freq_resampled' is deprecated. "
-                       " Please use 'frequency'")
+        logger.warning(
+            "'freq_resampled' is deprecated.  Please use 'frequency'"
+        )
 
     if frequency is not None:
         freq_resampled = frequency
@@ -807,7 +946,8 @@ def filter_incomplete_datetimes(ds, frequency=None, freq_resampled=None):
     # Get the frequency of the data
     # -----------------------------
 
-    data_frequency = meta.get_frequency(ds, dtype='freqstr')
+    if data_frequency is None:
+        data_frequency = meta.get_frequency(ds, dtype="freqstr")
 
     # Resample data to frequency of analysis
     # --------------------------------------
@@ -827,38 +967,40 @@ def filter_incomplete_datetimes(ds, frequency=None, freq_resampled=None):
     # comparing it to the actual number of datetimes.
 
     for _, elem in resampled:
-
         # Calculate datetimes between min and max at frequency
         # ----------------------------------------------------
 
         ts_range = xr.date_range(
             calendar=ds.time.dt.calendar,
-            start=np.min(elem.coords['time'].values),
-            end=np.max(elem.coords['time'].values),
-            freq=data_frequency
+            start=np.min(elem.coords["time"].values),
+            end=np.max(elem.coords["time"].values),
+            freq=data_frequency,
+            use_cftime=isinstance(ds.indexes["time"], xr.CFTimeIndex),
         )
 
         # Create an empty DataArray without data for resampling
         # -----------------------------------------------------
 
-        time_da = xr.DataArray(None, dims=('time',), coords={'time': ts_range})
+        time_da = xr.DataArray(None, dims=("time",), coords={"time": ts_range})
 
         # Resample to frequency. Time label is lower (left) or upper (right)
         # ------------------------------------------------------------------
 
-        resampled_left = \
-            time_da.resample(time=freq_resampled, label='left').sum()
+        resampled_left = time_da.resample(
+            time=freq_resampled, label="left"
+        ).sum()
 
-        resampled_right = \
-            time_da.resample(time=freq_resampled, label='right').sum()
+        resampled_right = time_da.resample(
+            time=freq_resampled, label="right"
+        ).sum()
 
         # Sanity checks
         # -------------
 
         # There should be one and only one time label. If not this is a Bug.
 
-        assert len(resampled_left.time) == 1, 'pyku Bug: contact a maintainer'
-        assert len(resampled_right.time) == 1, 'pyku Bug: contact a maintainer'
+        assert len(resampled_left.time) == 1, "pyku Bug: contact a maintainer"
+        assert len(resampled_right.time) == 1, "pyku Bug: contact a maintainer"
 
         # Create datetime range
         # ---------------------
@@ -868,7 +1010,8 @@ def filter_incomplete_datetimes(ds, frequency=None, freq_resampled=None):
             start=resampled_left.time.values[0],
             end=resampled_right.time.values[0],
             freq=data_frequency,
-            inclusive='left'
+            inclusive="left",
+            use_cftime=isinstance(ds.indexes["time"], xr.CFTimeIndex),
         )
 
         # Compare number of datetimes in group to expectation for complete data
@@ -879,8 +1022,8 @@ def filter_incomplete_datetimes(ds, frequency=None, freq_resampled=None):
         # If the count matches, data are complete and add to list
         # -------------------------------------------------------
 
-        if len(elem.coords['time']) == count:
-            datetimes.append(elem.coords['time'].values)
+        if len(elem.coords["time"]) == count:
+            datetimes.append(elem.coords["time"].values)
 
     # Concatenate datetimes of all complete groups
     # --------------------------------------------
@@ -893,8 +1036,7 @@ def filter_incomplete_datetimes(ds, frequency=None, freq_resampled=None):
     return ds.sel(time=datetimes)
 
 
-def set_time_labels_from_time_bounds(ds, how='lower'):
-
+def set_time_labels_from_time_bounds(ds, how="lower"):
     """
     Set time labels to lower bound, middle of bounds, or upper bound.
 
@@ -925,11 +1067,10 @@ def set_time_labels_from_time_bounds(ds, how='lower'):
     list_of_time_point_variables = []
 
     for var in meta.get_geodata_varnames(ds):
-        if ds[var].attrs.get('cell_methods', None) in ['time: point']:
+        if ds[var].attrs.get("cell_methods", None) in ["time: point"]:
             list_of_time_point_variables.append(var)
 
     if len(list_of_time_point_variables) != 0:
-
         message = (
             f"Variables {list_of_time_point_variables} have attribute "
             "`cell_methods=time:point`. This means that the variable should "
@@ -947,19 +1088,18 @@ def set_time_labels_from_time_bounds(ds, how='lower'):
     if time_bnds is None:
         return ds
 
-    if how == 'lower':
+    if how == "lower":
         times = [lower for lower, upper in time_bnds]
 
-    elif how == 'middle':
-        times = [lower + (upper - lower) / 2. for lower, upper in time_bnds]
+    elif how == "middle":
+        times = [lower + (upper - lower) / 2.0 for lower, upper in time_bnds]
 
-    elif how == 'upper':
+    elif how == "upper":
         times = [upper for lower, upper in time_bnds]
 
     else:
         message = (
-            "Parameter 'how' shall be 'lower', 'middle', or 'upper', "
-            f"not {how}"
+            f"Parameter 'how' shall be 'lower', 'middle', or 'upper', not {how}"
         )
         raise Exception(message)
 
@@ -1011,13 +1151,12 @@ def set_time_bounds_from_time_labels(
     # -------------
 
     if not isinstance(ds, xr.Dataset):
-
         raise TypeError(
             "Expected an instance of AreaDefinition, but got "
             f"{type(ds).__name__} instead."
         )
 
-    if 'time' not in list(dict(ds.sizes).keys()):
+    if "time" not in list(dict(ds.sizes).keys()):
         raise KeyError("No 'time' dimension in dataset.")
 
     # Keep attributes accross operations
@@ -1040,11 +1179,11 @@ def set_time_bounds_from_time_labels(
     # ----------------------
 
     if frequency is None:
-        frequency = meta.get_frequency(ds, dtype='freqstr')
+        frequency = meta.get_frequency(ds, dtype="freqstr")
 
     import numpy as np
 
-    first_datetime = ds.coords['time'].values[0]
+    first_datetime = ds.coords["time"].values[0]
     expected_start = first_datetime
     if offset is not None:
         expected_start = expected_start + to_offset(offset)
@@ -1052,14 +1191,15 @@ def set_time_bounds_from_time_labels(
     expected_time_bounds = xr.date_range(
         start=expected_start,
         freq=frequency,
-        periods=len(ds.coords['time']),
+        periods=len(ds.coords["time"]),
         calendar=ds.time.dt.calendar,
+        use_cftime=isinstance(ds.indexes["time"], xr.CFTimeIndex),
     )
     if offset is not None:
         expected_time_labels = expected_time_bounds - to_offset(offset)
     else:
         expected_time_labels = expected_time_bounds
-    if not np.array_equal(ds.coords['time'].values, expected_time_labels):
+    if not np.array_equal(ds.coords["time"].values, expected_time_labels):
         raise ValueError(
             "Time labels do not match the specified frequency; check for "
             "missing or irregular timestamps."
@@ -1068,13 +1208,17 @@ def set_time_bounds_from_time_labels(
     # Get the first time label
     # ------------------------
 
-    first_datetime = ds.coords['time'].values[0]
+    first_datetime = ds.coords["time"].values[0]
 
     # Add offset as needed
     # --------------------
 
     idealized_calendars = [
-        'noleap', '365_day', '360_day', '366_day', 'all_leap'
+        "noleap",
+        "365_day",
+        "360_day",
+        "366_day",
+        "all_leap",
     ]
 
     if offset is not None and ds.time.dt.calendar in idealized_calendars:
@@ -1092,34 +1236,34 @@ def set_time_bounds_from_time_labels(
     time_bnds_lower = xr.date_range(
         start=first_datetime,
         freq=frequency,
-        periods=len(ds.coords['time'].data),
+        periods=len(ds.coords["time"].data),
         calendar=ds.time.dt.calendar,
+        use_cftime=isinstance(ds.indexes["time"], xr.CFTimeIndex),
     )
 
     time_bnds_upper = xr.date_range(
-        start=time_bnds_lower[1],
+        start=time_bnds_lower[0],
         freq=frequency,
-        periods=len(ds.coords['time'].data),
+        periods=len(ds.coords["time"].data) + 1,
         calendar=ds.time.dt.calendar,
-    )
+        use_cftime=isinstance(ds.indexes["time"], xr.CFTimeIndex),
+    )[1:]
 
     # Determine lower and higher time bounds
     # --------------------------------------
 
     time_bnds = [
         [ts_left, ts_right]
-        for ts_left, ts_right
-        in zip(time_bnds_lower, time_bnds_upper)
+        for ts_left, ts_right in zip(
+            time_bnds_lower, time_bnds_upper, strict=True
+        )
     ]
 
     # Create DataArray with time bounds and merge
     # -------------------------------------------
 
     da = xr.DataArray(
-        name='time_bnds',
-        data=time_bnds,
-        dims=["time", "bnds"],
-        attrs={}
+        name="time_bnds", data=time_bnds, dims=["time", "bnds"], attrs={}
     )
 
     # Merge time bounds to dataset
@@ -1127,13 +1271,13 @@ def set_time_bounds_from_time_labels(
 
     # Why is there a join=override here?
 
-    ds = xr.merge([ds, da], join='override')
+    ds = xr.merge([ds, da], join="override")
+    ds.coords["time"].attrs["bounds"] = "time_bnds"
 
     return ds
 
 
 def split_by_datetimes(ds):
-
     """
     Subset a dataset by datetime according to the CMOR convention.
 
@@ -1169,7 +1313,7 @@ def split_by_datetimes(ds):
     # Edge case
     # ---------
 
-    if 'time' not in ds.sizes.keys() or len(ds.time) < 2:
+    if "time" not in ds.sizes.keys() or len(ds.time) < 2:
         yield ds
         return
 
@@ -1186,20 +1330,20 @@ def split_by_datetimes(ds):
     # returned without modifications.
 
     try:
-        data_frequency = meta.get_frequency(ds, dtype='freqstr')
+        data_frequency = meta.get_frequency(ds, dtype="freqstr")
 
     except Exception:
         logger.warning(
             "Unable to determine the frequency from the dataset. This might "
             "be due to missing timestamps. Please check your data for gaps."
         )
-        if ds.nbytes/(1024 ** 3) > 4:
+        if ds.nbytes / (1024**3) > 4:
             logger.warning(
                 "The dataset is large. Assuming an hourly or higher "
                 "frequency, the file will be split into yearly files for "
                 "better manageability."
             )
-            data_frequency = '1h'
+            data_frequency = "1h"
         else:
             yield ds
             return
@@ -1207,61 +1351,78 @@ def split_by_datetimes(ds):
     # Split data into groups of 1 year, if 1-hourly, 3-hourly or 6-hourly
     # -------------------------------------------------------------------
 
-    if to_offset(data_frequency) in \
-            [to_offset('h'), to_offset('3h'), to_offset('6h')]:
-
-        years, _ = zip(*ds.groupby('time.year'), strict=False)
-        groups = np.array([
-            list(g) for k, g
-            in itertools.groupby(years, lambda i: (i - 1) // 1)
-        ], dtype=object)
+    if to_offset(data_frequency) in [
+        to_offset("h"),
+        to_offset("3h"),
+        to_offset("6h"),
+    ]:
+        years, _ = zip(*ds.groupby("time.year"), strict=False)
+        groups = np.array(
+            [
+                list(g)
+                for k, g in itertools.groupby(years, lambda i: (i - 1) // 1)
+            ],
+            dtype=object,
+        )
 
     # Split data into groups of 5 years, if daily
     # --------------------------------------------
 
-    elif to_offset(data_frequency) in [to_offset('12h'), to_offset('1D')]:
-
-        years, _ = zip(*ds.groupby('time.year'), strict=False)
-        groups = np.array([
-            list(g) for k, g
-            in itertools.groupby(years, lambda i: (i - 1) // 5)
-        ], dtype=object)
+    elif to_offset(data_frequency) in [to_offset("12h"), to_offset("1D")]:
+        years, _ = zip(*ds.groupby("time.year"), strict=False)
+        groups = np.array(
+            [
+                list(g)
+                for k, g in itertools.groupby(years, lambda i: (i - 1) // 5)
+            ],
+            dtype=object,
+        )
 
     # Split data into groups of 10 years, if monthly or seasonal
     # ----------------------------------------------------------
 
     elif to_offset(data_frequency) in [
-        to_offset('1MS'), to_offset('1ME'), to_offset('QS-DEC')
+        to_offset("1MS"),
+        to_offset("1ME"),
+        to_offset("QS-DEC"),
     ]:
-
-        years, _ = zip(*ds.groupby('time.year'), strict=False)
-        groups = np.array([
-            list(g) for k, g
-            in itertools.groupby(years, lambda i: (i - 1) // 10)
-        ], dtype=object)
+        years, _ = zip(*ds.groupby("time.year"), strict=False)
+        groups = np.array(
+            [
+                list(g)
+                for k, g in itertools.groupby(years, lambda i: (i - 1) // 10)
+            ],
+            dtype=object,
+        )
 
     # Split data into groups of 100 years, if yearly
     # ----------------------------------------------
 
-    elif (to_offset(data_frequency) == to_offset('1YS')):
-        years, _ = zip(*ds.groupby('time.year'), strict=False)
-        groups = np.array([
-            list(g) for k, g
-            in itertools.groupby(years, lambda i: (i - 1) // 100)
-        ], dtype=object)
+    elif to_offset(data_frequency) == to_offset("1YS"):
+        years, _ = zip(*ds.groupby("time.year"), strict=False)
+        groups = np.array(
+            [
+                list(g)
+                for k, g in itertools.groupby(years, lambda i: (i - 1) // 100)
+            ],
+            dtype=object,
+        )
 
     # If no data frequency detected, split in 5 groups and raise warning
     # ------------------------------------------------------------------
 
     else:
-        years, _ = zip(*ds.groupby('time.year'), strict=False)
-        groups = np.array([
-            list(g) for k, g
-            in itertools.groupby(years, lambda i: (i - 1) // 5)
-        ], dtype=object)
+        years, _ = zip(*ds.groupby("time.year"), strict=False)
+        groups = np.array(
+            [
+                list(g)
+                for k, g in itertools.groupby(years, lambda i: (i - 1) // 5)
+            ],
+            dtype=object,
+        )
 
-        logger.warning('No data frequency detected!')
-        logger.warning('Splitting data into groups of 5 years!')
+        logger.warning("No data frequency detected!")
+        logger.warning("Splitting data into groups of 5 years!")
 
     for group in groups:
         yield ds.sel(time=slice(f"{min(group)}", f"{max(group)}"))
@@ -1294,9 +1455,7 @@ def add_missing_time_labels(ds, frequency=None):
         raise Exception("Parameter 'frequency' is mandatory")
 
     expected_times = pd.date_range(
-        start=ds.time.data[0],
-        end=ds.time.data[-1],
-        freq=frequency
+        start=ds.time.data[0], end=ds.time.data[-1], freq=frequency
     )
 
     if meta.has_time_bounds(ds):

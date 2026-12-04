@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Deprecated compatibility wrappers for :mod:`pyku.core.colourscales`."""
 
 import warnings

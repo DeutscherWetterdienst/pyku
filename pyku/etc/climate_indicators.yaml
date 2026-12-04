@@ -826,7 +826,7 @@ pr+tas:
     units: days
     description: >
       The number of potential snow days, where the min precipitation is
-      above or equal {thresh_pr} and mean temperature is below {thresh_tas}.
+      above or equal {pr_thresh} and mean temperature is below {tas_thresh}.
     cell_methods: 'time: sum (pr) or mean within days time: sum over days'
     function: pyku.clix.custom_indicators.potsnowday
     default_parameters:

@@ -109,7 +109,8 @@ include-package-data = true
 
 [tool.setuptools.packages.find]
 where = ["."]
-exclude = ["tests*"]
+include = ["pyku*"]
+exclude = ["tests*", "testing*"]
 
 [tool.setuptools.package-data]
 pyku = [

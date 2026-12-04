@@ -26,3 +26,4 @@ resources/*
 .glab-token
 graphify-out/
 graphify-out/*
+.playwright-mcp/

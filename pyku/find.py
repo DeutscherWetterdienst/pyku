@@ -1,23 +1,24 @@
 #!/usr/bin/env python3
 
 __all__ = [
-            'get_file_dataframe',
-            'get_files_from_list_of_patterns',
-            'get_files_by_drs',
-            'list_ensembles',
-            'select_files_by_datetimes',
-            'select_directories_by_datetimes'
-            ]
+    "get_file_dataframe",
+    "get_files_from_list_of_patterns",
+    "get_files_by_drs",
+    "list_ensembles",
+    "select_files_by_datetimes",
+    "select_directories_by_datetimes",
+]
 
 """
 Functions for finding data
 """
 
+from datetime import datetime, timedelta
+
 from pyku import logger, PYKU_RESOURCES
 
 
 def expand_unix_patterns(patterns, regex=None):
-
     """
     Expand unix patterns into a list of file/directory patterns.
 
@@ -101,23 +102,25 @@ def expand_unix_patterns(patterns, regex=None):
     # The ``glob`` library does not implement bash brace expension
     # functionality which is why the function is needed.
 
-    patterns_brace_expanded = list(itertools.chain.from_iterable(
-        braceexpand(pattern)
-        for pattern in patterns
-    ))
+    patterns_brace_expanded = list(
+        itertools.chain.from_iterable(
+            braceexpand(pattern) for pattern in patterns
+        )
+    )
 
     # Loop over all patterns and get list of files
     # --------------------------------------------
 
-    files = list(itertools.chain.from_iterable(
-        glob(pattern) for pattern in patterns_brace_expanded
-    ))
+    files = list(
+        itertools.chain.from_iterable(
+            glob(pattern) for pattern in patterns_brace_expanded
+        )
+    )
 
     # Filter based on regex
     # ---------------------
 
     if regex is not None:
-
         tmp_list = []
         for f in files:
             if re.search(regex, f) is not None:
@@ -126,13 +129,15 @@ def expand_unix_patterns(patterns, regex=None):
         files = tmp_list
 
     if len(files) == 0:
-        logger.warning(f"Did not find any files for the following patterns: {', '.join(patterns)}")  # noqa
+        logger.warning(
+            "Did not find any files for the following patterns: "
+            f"{', '.join(patterns)}"
+        )  # noqa
 
     return files
 
 
 def get_files_from_list_of_patterns(patterns, regex=None):
-
     """
     Expand all patterns in a list of patterns.
 
@@ -201,10 +206,9 @@ def get_files_from_list_of_patterns(patterns, regex=None):
     return expand_unix_patterns(patterns=patterns, regex=regex)
 
 
-def get_files_by_drs(standard, parent_dir=None,
-                     version=None, file_suffix='.nc',
-                     **kwargs):
-
+def get_files_by_drs(
+    standard, parent_dir=None, version=None, file_suffix=".nc", **kwargs
+):
     """
     Get list of files from DRS
 
@@ -232,19 +236,21 @@ def get_files_by_drs(standard, parent_dir=None,
     # Raise exception if the standard is not defined
     # ----------------------------------------------
 
-    if standard not in list(PYKU_RESOURCES.get_value('drs',
-                                                     'standards').keys()):
+    if standard not in list(
+        PYKU_RESOURCES.get_value("drs", "standards").keys()
+    ):
         message = f"standard {standard} not defined"
         raise Exception(message)
 
     # Get the current standard stem and parent patterns
     # -------------------------------------------------
 
-    parent_pattern = \
-        PYKU_RESOURCES.get_value('drs', 'standards', standard,
-                                 'parent_pattern')
-    stem_pattern = \
-        PYKU_RESOURCES.get_value('drs', 'standards', standard, 'stem_pattern')
+    parent_pattern = PYKU_RESOURCES.get_value(
+        "drs", "standards", standard, "parent_pattern"
+    )
+    stem_pattern = PYKU_RESOURCES.get_value(
+        "drs", "standards", standard, "stem_pattern"
+    )
 
     # Raise exception if parent_dir does not exist
     # --------------------------------------------
@@ -264,7 +270,10 @@ def get_files_by_drs(standard, parent_dir=None,
     # Check for invalid kwargs
     invalid_keys = set(kwargs.keys()) - required_keys
     if invalid_keys:
-        raise ValueError(f"Invalid keyword arguments: {invalid_keys}. Expected: {required_keys}")  # noqa
+        raise ValueError(
+            f"Invalid keyword arguments: {invalid_keys}. "
+            f"Expected: {required_keys}"
+        )  # noqa
 
     # Fill missing kwargs with "*"
     filled_kwargs = {key: kwargs.get(key, "*") for key in required_keys}
@@ -278,7 +287,7 @@ def get_files_by_drs(standard, parent_dir=None,
                 if len(value) == 1:
                     formatted[key] = value[0]
                 else:
-                    formatted[key] = '{' + ','.join(map(str, value)) + '}'
+                    formatted[key] = "{" + ",".join(map(str, value)) + "}"
             else:
                 formatted[key] = value
         return formatted
@@ -293,7 +302,7 @@ def get_files_by_drs(standard, parent_dir=None,
                 if len(value) == 1:
                     formatted[key] = value[0]
                 else:
-                    formatted[key] = '{' + ','.join(map(str, value)) + '}'
+                    formatted[key] = "{" + ",".join(map(str, value)) + "}"
             else:
                 formatted[key] = value
         return formatted
@@ -321,7 +330,6 @@ def get_files_by_drs(standard, parent_dir=None,
 
 
 def expand_unix_directory_patterns(patterns, regex=None):
-
     """
     Get list of directories from list of patterns
 
@@ -409,7 +417,6 @@ def expand_unix_directory_patterns(patterns, regex=None):
     # ----------------------------
 
     for pattern in patterns:
-
         # Split into directory pattern and file pattern
         # ---------------------------------------------
 
@@ -427,17 +434,19 @@ def expand_unix_directory_patterns(patterns, regex=None):
         # --------------------------------------------------
 
         for directory in expanded_directories:
-            expanded.append(
-                str(Path(directory) / Path(file_pattern))
-            )
+            expanded.append(str(Path(directory) / Path(file_pattern)))
 
     return sorted(expanded)
 
 
 def select_files_by_datetimes(
-    list_of_files, min_date=None, max_date=None, exclude_min=False,
-    exclude_max=False, offset=None
-):
+    list_of_files: list[str],
+    min_date: str | datetime | None = None,
+    max_date: str | datetime | None = None,
+    exclude_min: bool = False,
+    exclude_max: bool = False,
+    offset: str | None = None,
+) -> list[str]:
     """
     Select files with that contains any data in the min_date/max_date range.
     The purpose of this function is to effectively filter files that do not
@@ -509,12 +518,13 @@ def select_files_by_datetimes(
               ...:
               ...:     print("Output files:")
               ...:     pprint(output_files)
-    """ # noqa
+    """  # noqa
 
     import warnings
     import cftime
     import pandas as pd
     import numpy.ma as ma
+
     # import dask
     # from dask import delayed
     import time
@@ -524,40 +534,42 @@ def select_files_by_datetimes(
     # turned back on in the future.
 
     if offset is not None:
-        offset_in_seconds = pd.to_timedelta(offset).total_seconds()
+        offset_delta = pd.to_timedelta(offset).to_pytimedelta()
     else:
-        offset_in_seconds = 0
+        offset_delta = timedelta(0)
 
     # @delayed
     def file_has_datetimes(
-        file, min_date=None, max_date=None, exclude_min=False,
-        exclude_max=False
-    ):
+        file: str,
+        min_date: str | datetime | None = None,
+        max_date: str | datetime | None = None,
+        exclude_min: bool = False,
+        exclude_max: bool = False,
+    ) -> str | None:
 
         from netCDF4 import Dataset, num2date
 
         try:
-
-            with Dataset(file, 'r') as nc:
-                times = nc.variables['time'][:]
-                time_units = nc.variables['time'].units
+            with Dataset(file, "r") as nc:
+                times = nc.variables["time"][:]
+                time_units = nc.variables["time"].units
+                time_calendar = getattr(
+                    nc.variables["time"], "calendar", "standard"
+                )
 
         except Exception as e:
-
             # Very confused about why this would be needed. See issue:
             # https://gitlab.dwd.de/ku/libraries/pyku/-/issues/51
 
             warnings.warn(f"Could not read, trying again: {file}, {e}")
             time.sleep(0.5)
 
-            with Dataset(file, 'r') as nc:
-                times = nc.variables['time'][:]
-                time_units = nc.variables['time'].units
-
-        # Apply offset
-        # ------------
-
-        times = times + offset_in_seconds
+            with Dataset(file, "r") as nc:
+                times = nc.variables["time"][:]
+                time_units = nc.variables["time"].units
+                time_calendar = getattr(
+                    nc.variables["time"], "calendar", "standard"
+                )
 
         # Get min and max datetime in file. Convert to date
         # -------------------------------------------------
@@ -568,8 +580,14 @@ def select_files_by_datetimes(
         # The times are read as unix timestamps, which are in seconds
         # -----------------------------------------------------------
 
-        first_time = num2date(first_time, time_units)
-        last_time = num2date(last_time, time_units)
+        first_time = (
+            num2date(first_time, time_units, calendar=time_calendar)
+            + offset_delta
+        )
+        last_time = (
+            num2date(last_time, time_units, calendar=time_calendar)
+            + offset_delta
+        )
 
         # Sanity check
         # ------------
@@ -578,13 +596,12 @@ def select_files_by_datetimes(
         # think result in a cftime calendar.
 
         if isinstance(first_time, cftime.datetime):
-
             is_weird_calendar = first_time.calendar in [
-                '360_day',
-                '365_day',
-                '366_day',
-                'all_leap',
-                'noleap',
+                "360_day",
+                "365_day",
+                "366_day",
+                "all_leap",
+                "noleap",
                 # 'standard',
                 # 'gregorian',
                 # 'proleptic_gregorian',
@@ -594,66 +611,140 @@ def select_files_by_datetimes(
             if is_weird_calendar:
                 logger.warning("cftime implementation needs testing")
 
-        # Convert to pandas Timestamp
-        # ---------------------------
+        non_gregorian_calendars = {
+            "360_day",
+            "365_day",
+            "366_day",
+            "all_leap",
+            "noleap",
+            "no_leap",
+        }
 
-        earliest_date = pd.to_datetime(first_time.isoformat())
-        latest_date = pd.to_datetime(last_time.isoformat())
+        if (
+            isinstance(first_time, cftime.datetime)
+            and first_time.calendar in non_gregorian_calendars
+        ):
 
-        # Convert datetime to Pandas datetime
-        # -----------------------------------
+            def to_calendar_datetime(
+                value: str | datetime,
+                calendar: str,
+            ) -> cftime.datetime:
+                try:
+                    parsed = pd.to_datetime(value)
+                except (TypeError, ValueError):
+                    if not isinstance(value, str):
+                        raise
+                    for date_format in (
+                        "%Y-%m-%d",
+                        "%Y-%m-%d %H:%M:%S",
+                        "%Y-%m-%dT%H:%M:%S",
+                        "%Y-%m-%d %H:%M",
+                        "%Y-%m-%dT%H:%M",
+                    ):
+                        try:
+                            return cftime.datetime.strptime(
+                                value,
+                                date_format,
+                                calendar=calendar,
+                            )
+                        except ValueError:
+                            continue
+                    raise
 
-        if min_date is not None:
-            min_datetime = pd.to_datetime(min_date)
+                if parsed.tz is not None:
+                    parsed = parsed.tz_convert("UTC").tz_localize(None)
+
+                return cftime.datetime(
+                    parsed.year,
+                    parsed.month,
+                    parsed.day,
+                    parsed.hour,
+                    parsed.minute,
+                    parsed.second,
+                    parsed.microsecond,
+                    calendar=calendar,
+                )
+
+            earliest_date = first_time
+            latest_date = last_time
+            min_datetime = (
+                to_calendar_datetime(min_date, first_time.calendar)
+                if min_date is not None
+                else earliest_date
+            )
+            max_datetime = (
+                to_calendar_datetime(max_date, first_time.calendar)
+                if max_date is not None
+                else latest_date
+            )
         else:
-            min_datetime = earliest_date
+            # Convert to pandas Timestamp
+            # ---------------------------
 
-        if max_date is not None:
-            max_datetime = pd.to_datetime(max_date)
-        else:
-            max_datetime = latest_date
+            earliest_date = pd.to_datetime(first_time.isoformat())
+            latest_date = pd.to_datetime(last_time.isoformat())
 
-        # If the datetimes have no time zone information, assume UTC
-        # ----------------------------------------------------------
+            # Convert datetime to Pandas datetime
+            # -----------------------------------
 
-        if min_datetime.tz is None:
-            min_datetime = min_datetime.tz_localize('UTC')
+            if min_date is not None:
+                min_datetime = pd.to_datetime(min_date)
+            else:
+                min_datetime = earliest_date
 
-        if max_datetime.tz is None:
-            max_datetime = max_datetime.tz_localize('UTC')
+            if max_date is not None:
+                max_datetime = pd.to_datetime(max_date)
+            else:
+                max_datetime = latest_date
 
-        if earliest_date.tz is None:
-            earliest_date = earliest_date.tz_localize('UTC')
+            # If the datetimes have no time zone information, assume UTC
+            # ----------------------------------------------------------
 
-        if latest_date.tz is None:
-            latest_date = latest_date.tz_localize('UTC')
+            if min_datetime.tz is None:
+                min_datetime = min_datetime.tz_localize("UTC")
+
+            if max_datetime.tz is None:
+                max_datetime = max_datetime.tz_localize("UTC")
+
+            if earliest_date.tz is None:
+                earliest_date = earliest_date.tz_localize("UTC")
+
+            if latest_date.tz is None:
+                latest_date = latest_date.tz_localize("UTC")
 
         # Check if any datetime falls within the range
         # --------------------------------------------
 
         if exclude_min is False and exclude_max is False:
-            any_within_range = (earliest_date <= max_datetime) and \
-                               (latest_date >= min_datetime)
+            any_within_range = (earliest_date <= max_datetime) and (
+                latest_date >= min_datetime
+            )
 
         elif exclude_min is True and exclude_max is False:
-            any_within_range = (earliest_date <= max_datetime) and \
-                               (latest_date > min_datetime)
+            any_within_range = (earliest_date <= max_datetime) and (
+                latest_date > min_datetime
+            )
 
         elif exclude_min is False and exclude_max is True:
-            any_within_range = (earliest_date < max_datetime) and \
-                               (latest_date >= min_datetime)
+            any_within_range = (earliest_date < max_datetime) and (
+                latest_date >= min_datetime
+            )
 
         else:
-            any_within_range = (earliest_date < max_datetime) and \
-                               (latest_date > min_datetime)
+            any_within_range = (earliest_date < max_datetime) and (
+                latest_date > min_datetime
+            )
 
         if any_within_range:
             return file
 
     delayed_results = [
         file_has_datetimes(
-            file, min_date=min_date, max_date=max_date,
-            exclude_min=exclude_min, exclude_max=exclude_max
+            file,
+            min_date=min_date,
+            max_date=max_date,
+            exclude_min=exclude_min,
+            exclude_max=exclude_max,
         )
         for file in list_of_files
     ]
@@ -679,7 +770,6 @@ def select_files_by_datetimes(
 
 
 def guess_time_in_string(input_string):
-
     """
     Guess the time from the name of a directory
 
@@ -730,31 +820,31 @@ def guess_time_in_string(input_string):
     # the guessed datetime is returned.
 
     possible_formats = [
-        '%Y%m%d%H%M',
-        '%Y%m%d%H',
-        '%Y%m%d',
-        '%Y%m',
-        '%Y_%m_%d',
-        '%Y_%m',
-        '%Y'
+        "%Y%m%d%H%M",
+        "%Y%m%d%H",
+        "%Y%m%d",
+        "%Y%m",
+        "%Y_%m_%d",
+        "%Y_%m",
+        "%Y",
     ]
 
     possible_datetime_strings = [
-        re.findall(r'\d{4}\d{2}\d{2}\d{2}\d{2}', input_string),
-        re.findall(r'\d{4}\d{2}\d{2}\d{2}', input_string),
-        re.findall(r'\d{4}\d{2}\d{2}', input_string),
-        re.findall(r'\d{4}\d{2}', input_string),
-        re.findall(r'\d{4}_\d{1,2}_\d{1,2}', input_string),
-        re.findall(r'\d{4}_\d{1,2}', input_string),
-        re.findall(r'\d{4}\d{2}', input_string),
-        re.findall(r'\d{4}', input_string),
+        re.findall(r"\d{4}\d{2}\d{2}\d{2}\d{2}", input_string),
+        re.findall(r"\d{4}\d{2}\d{2}\d{2}", input_string),
+        re.findall(r"\d{4}\d{2}\d{2}", input_string),
+        re.findall(r"\d{4}\d{2}", input_string),
+        re.findall(r"\d{4}_\d{1,2}_\d{1,2}", input_string),
+        re.findall(r"\d{4}_\d{1,2}", input_string),
+        re.findall(r"\d{4}\d{2}", input_string),
+        re.findall(r"\d{4}", input_string),
     ]
 
     for possible_datetime_string in possible_datetime_strings:
-
         if len(possible_datetime_string) > 1:
-            message = \
+            message = (
                 f"More that one possible date found {possible_datetime_string}"
+            )
             raise Exception(message)
 
         if len(possible_datetime_string) > 0:
@@ -762,13 +852,11 @@ def guess_time_in_string(input_string):
 
             for date_format in possible_formats:
                 try:
-
                     # Guess time given a string and format
                     # ------------------------------------
 
                     guessed_time = datetime.strptime(
-                        identified_datetime_string,
-                        date_format
+                        identified_datetime_string, date_format
                     )
 
                     # The issue solved with the following code is that strptime
@@ -779,8 +867,7 @@ def guess_time_in_string(input_string):
                     # format of the string does not correspond to the expected
                     # format.
 
-                    guessed_datetime_string = \
-                        guessed_time.strftime(date_format)
+                    guessed_datetime_string = guessed_time.strftime(date_format)
 
                     if identified_datetime_string != guessed_datetime_string:
                         raise ValueError("Not zero-padded")
@@ -799,8 +886,11 @@ def guess_time_in_string(input_string):
 
 
 def select_directories_by_datetimes(
-    list_of_directories, min_date=None, max_date=None, exclude_min=False,
-    exclude_max=False
+    list_of_directories,
+    min_date=None,
+    max_date=None,
+    exclude_min=False,
+    exclude_max=False,
 ):
     """
     Select directories by datetimes. The datetime is guessed from the directory
@@ -896,10 +986,10 @@ def select_directories_by_datetimes(
     # ---------------------------------
 
     if min_datetime.tz is None:
-        min_datetime = min_datetime.tz_localize('UTC')
+        min_datetime = min_datetime.tz_localize("UTC")
 
     if max_datetime.tz is None:
-        max_datetime = max_datetime.tz_localize('UTC')
+        max_datetime = max_datetime.tz_localize("UTC")
 
     # Prepare a list of output directories
     # ------------------------------------
@@ -910,7 +1000,6 @@ def select_directories_by_datetimes(
     # -------------------------------------------------------------
 
     for directory in list_of_directories:
-
         # Guess datetime from directory name
         # ----------------------------------
 
@@ -918,7 +1007,7 @@ def select_directories_by_datetimes(
         # parent. So idk how to nicely get the directory if it is a directory
         # and the directory, if it is a file.
 
-        if not Path(directory).suffix in ['']:
+        if not Path(directory).suffix in [""]:
             file_pattern = Path(directory).name
             directory = Path(directory).parent
         else:
@@ -940,7 +1029,7 @@ def select_directories_by_datetimes(
         # -------------------------------------------
 
         if directory_datetime.tz is None:
-            directory_datetime = directory_datetime.tz_localize('UTC')
+            directory_datetime = directory_datetime.tz_localize("UTC")
 
         # Skip if the directory contains no datetime
         # ------------------------------------------
@@ -952,20 +1041,24 @@ def select_directories_by_datetimes(
         # --------------------------------------------
 
         if exclude_min is False and exclude_max is False:
-            is_in_range = (directory_datetime <= max_datetime) and \
-                          (directory_datetime >= min_datetime)
+            is_in_range = (directory_datetime <= max_datetime) and (
+                directory_datetime >= min_datetime
+            )
 
         elif exclude_min is True and exclude_max is False:
-            is_in_range = (directory_datetime <= max_datetime) and \
-                          (directory_datetime > min_datetime)
+            is_in_range = (directory_datetime <= max_datetime) and (
+                directory_datetime > min_datetime
+            )
 
         elif exclude_min is False and exclude_max is True:
-            is_in_range = (directory_datetime < max_datetime) and \
-                          (directory_datetime >= min_datetime)
+            is_in_range = (directory_datetime < max_datetime) and (
+                directory_datetime >= min_datetime
+            )
 
         else:
-            is_in_range = (directory_datetime < max_datetime) and \
-                          (directory_datetime > min_datetime)
+            is_in_range = (directory_datetime < max_datetime) and (
+                directory_datetime > min_datetime
+            )
 
         # Re-add the file pattern
         # -----------------------
@@ -989,7 +1082,7 @@ def select_directories_by_datetimes(
     return sorted(output_directories)
 
 
-def get_file_dataframe(files, standard='cordex'):
+def get_file_dataframe(files, standard="cordex"):
     """
     Build cordex dataframe from list of files. The dataframe contains the
     standard facets determined from the file directory and name. This permits
@@ -1089,8 +1182,8 @@ def get_file_dataframe(files, standard='cordex'):
     # Filters
     # -------
 
-    files = [file for file in files if 'r0i0p0' not in file]
-    files = [file for file in files if '/fx/' not in file]
+    files = [file for file in files if "r0i0p0" not in file]
+    files = [file for file in files if "/fx/" not in file]
 
     # If patterns are given, generate a list of files from the patterns
     # -----------------------------------------------------------------
@@ -1100,7 +1193,7 @@ def get_file_dataframe(files, standard='cordex'):
     # Raise exception if the standard is not defined
     # ----------------------------------------------
 
-    if standard not in list(PYKU_RESOURCES.get_keys('drs', 'standards')):
+    if standard not in list(PYKU_RESOURCES.get_keys("drs", "standards")):
         message = f"standard {standard} not defined"
         raise Exception(message)
 
@@ -1124,10 +1217,9 @@ def get_file_dataframe(files, standard='cordex'):
     # Get the current standard
     # ------------------------
 
-    stem_pattern = PYKU_RESOURCES.get_value('drs',
-                                            'standards',
-                                            standard,
-                                            'stem_pattern')
+    stem_pattern = PYKU_RESOURCES.get_value(
+        "drs", "standards", standard, "stem_pattern"
+    )
 
     # Filter files that do not match the pattern
     # ------------------------------------------
@@ -1139,7 +1231,6 @@ def get_file_dataframe(files, standard='cordex'):
     filtered_files = []
 
     for file in files:
-
         result = parse.parse(stem_pattern, Path(file).stem)
 
         if result:
@@ -1153,18 +1244,17 @@ def get_file_dataframe(files, standard='cordex'):
     # Get the keys from the file pattern
     # ----------------------------------
 
-    stem_keys = re.findall(r'\{(\w+)\}', stem_pattern)
+    stem_keys = re.findall(r"\{(\w+)\}", stem_pattern)
 
     # Construct dataframe of filename
     # -------------------------------
 
-    df = pd.DataFrame(files, columns=['file'])
+    df = pd.DataFrame(files, columns=["file"])
 
-    filenames = df['file'].tolist()
+    filenames = df["file"].tolist()
     stems = [Path(filename).stem for filename in filenames]
 
     for key in stem_keys:
-
         # This certainly can be optimized
         df[key] = [
             extract_variables_from_filename(stem, stem_pattern)[key]
@@ -1174,17 +1264,16 @@ def get_file_dataframe(files, standard='cordex'):
     # Add pandas Timestamp
     # --------------------
 
-    if 'start_time' in df:
-        df['start_timestamp'] = df['start_time'].apply(guess_time_in_string)
+    if "start_time" in df:
+        df["start_timestamp"] = df["start_time"].apply(guess_time_in_string)
 
-    if 'end_time' in df:
-        df['end_timestamp'] = df['end_time'].apply(guess_time_in_string)
+    if "end_time" in df:
+        df["end_timestamp"] = df["end_time"].apply(guess_time_in_string)
 
     return df
 
 
 def search_dataframe(df, search_dict):
-
     """
     Search dataframe by model keys
 
@@ -1209,7 +1298,6 @@ def search_dataframe(df, search_dict):
 
 
 def get_ensemble_definition(ensemble):
-
     """
     Get a pandas dataframe of all facets of ensemble.
 
@@ -1235,7 +1323,7 @@ def get_ensemble_definition(ensemble):
     # Get data from yaml file
     # -----------------------
 
-    data = PYKU_RESOURCES.load_resource('ensembles').get(ensemble)
+    data = PYKU_RESOURCES.load_resource("ensembles").get(ensemble)
 
     # Construct dataframe
     # -------------------
@@ -1246,7 +1334,6 @@ def get_ensemble_definition(ensemble):
 
 
 def select_ensemble(df, ensemble_name=None, standard=None):
-
     """
     Select ensemble members from file dataframe.
 
@@ -1288,7 +1375,7 @@ def select_ensemble(df, ensemble_name=None, standard=None):
     # Sanity checks
     # -------------
 
-    assert df is not None, 'df is a mandatory argument'
+    assert df is not None, "df is a mandatory argument"
 
     assert standard in drs.list_drs_standards(), (
         f"standard {standard} not defined. Available standards are "
@@ -1316,8 +1403,9 @@ def select_ensemble(df, ensemble_name=None, standard=None):
     # Sanity check
     # ------------
 
-    assert len(list_of_files) > 0, \
-        f'No {ensemble_name} files found in dataframe'
+    assert len(list_of_files) > 0, (
+        f"No {ensemble_name} files found in dataframe"
+    )
 
     # Merge all single dataframes
     # ---------------------------
@@ -1328,7 +1416,6 @@ def select_ensemble(df, ensemble_name=None, standard=None):
 
 
 def list_ensembles():
-
     """
     Show all named ensembles
 
@@ -1346,4 +1433,4 @@ def list_ensembles():
               ...: pyku.list_ensembles()
     """
 
-    return list(PYKU_RESOURCES.get_keys('ensembles'))
+    return list(PYKU_RESOURCES.get_keys("ensembles"))

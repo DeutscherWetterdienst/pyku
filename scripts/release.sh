@@ -87,7 +87,16 @@ check_remote_urls() {
 
 require_clean_worktree() {
 	if [[ -n $(git status --porcelain) ]]; then
-		die 'working tree is not clean; commit or move local changes first'
+		local message
+		message="working tree is not clean; preserve local changes and use a"
+		message+=" separate clean checkout or worktree"
+		die "$message"
+	fi
+}
+
+require_main_branch() {
+	if [[ $(git branch --show-current) != main ]]; then
+		die 'release tagging must run from local main; switch to main first'
 	fi
 }
 
@@ -113,11 +122,13 @@ verify_main_matches() {
 confirm_pipeline() {
 	local description=$1
 	local sha=$2
+	local prompt
 	local answer
 
-	read -r -p \
-		"Confirm the GitLab $description pipeline passed for $sha? [y/N] " \
-		answer
+	prompt="Confirm the GitLab $description pipeline passed for "
+	prompt+="exact commit $sha? [y/N] "
+	printf '%s' "$prompt" >&2
+	read -r answer
 	case "$answer" in
 	y | Y | yes | YES | Yes) ;;
 	*) die 'confirmation not given; no release action taken' ;;
@@ -135,6 +146,7 @@ validate_changelog() {
 }
 
 sync_main_to_github() {
+	local expected_sha=$1
 	local gitlab_main
 	local github_main
 
@@ -142,6 +154,9 @@ sync_main_to_github() {
 	github_main=$(remote_ref github refs/heads/main)
 	if [[ -z $gitlab_main || -z $github_main ]]; then
 		die 'could not find main on both remotes'
+	fi
+	if [[ $gitlab_main != "$expected_sha" ]]; then
+		die 'GitLab main changed after pipeline confirmation; stop'
 	fi
 	if ! git merge-base --is-ancestor \
 		refs/remotes/github/main refs/remotes/gitlab/main; then
@@ -153,7 +168,7 @@ sync_main_to_github() {
 	fi
 
 	verify_main_matches
-	if [[ $(remote_ref gitlab refs/heads/main) != "$gitlab_main" ]]; then
+	if [[ $(remote_ref gitlab refs/heads/main) != "$expected_sha" ]]; then
 		die 'GitLab main changed during synchronization; stop'
 	fi
 }
@@ -164,9 +179,9 @@ tag_release() {
 	local tag_ref
 
 	require_clean_worktree
+	require_main_branch
 	check_remote_urls
 	fetch_main
-	git switch main
 	git pull --ff-only gitlab main
 	fetch_main
 
@@ -190,7 +205,7 @@ tag_release() {
 	fi
 
 	confirm_pipeline main "$main_sha"
-	sync_main_to_github
+	sync_main_to_github "$main_sha"
 	git tag -a "$release_version" "$main_sha" \
 		-m "pyku $release_version"
 	git push --no-follow-tags gitlab "$release_version"

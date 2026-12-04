@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Reference implementation of DWD color maps.
 """

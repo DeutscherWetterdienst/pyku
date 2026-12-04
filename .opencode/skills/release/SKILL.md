@@ -61,7 +61,8 @@ The helper is `scripts/release.sh`; it requires Bash and Git and does not use
 bash scripts/release.sh --help
 ```
 
-After the changelog MR merges and its GitLab `main` pipeline passes, run:
+After the changelog MR merges and its GitLab `main` pipeline passes for
+the exact commit to be tagged, run:
 
 First update local `main` and check the worktree:
 
@@ -72,9 +73,10 @@ git pull --ff-only gitlab main
 git status --short
 ```
 
-Proceed only if `git status --short` prints nothing. If it reports local or
-untracked files, preserve them and use a separate clean checkout or worktree.
-Do not remove files just to satisfy the release helper.
+Proceed only if `git status --short` prints nothing and the current branch is
+`main`. If it reports local or untracked files, preserve them and use a separate
+clean checkout or worktree. Do not remove files just to satisfy the release
+helper.
 
 Then run:
 
@@ -82,12 +84,13 @@ Then run:
 bash scripts/release.sh tag --release-version vX.Y.Z
 ```
 
-The helper requires a clean worktree and `gitlab`/`github` remotes pointing to
-the pyku repositories. It checks that the requested version is the newest
-changelog heading, the tag is unused, and GitHub `main` can be fast-forwarded
-to GitLab `main`. It asks the maintainer to confirm the GitLab `main` pipeline
-passed, then syncs `main` and creates an annotated tag on GitLab. It never
-force-pushes or replaces refs.
+The helper requires local `main`, a clean worktree, and `gitlab`/`github`
+remotes pointing to the pyku repositories. It checks that the requested
+version is the newest changelog heading, the tag is unused, and GitHub `main`
+can be fast-forwarded to GitLab `main`. It asks the maintainer to confirm the
+GitLab `main` pipeline passed for the exact commit hash shown in the prompt,
+then syncs `main` and creates an annotated tag on GitLab. It never force-pushes
+or replaces refs.
 
 Wait for the GitLab tag pipeline to pass, then run:
 

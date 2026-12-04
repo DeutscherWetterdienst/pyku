@@ -64,6 +64,32 @@ GitLab-to-GitHub synchronization.
    needed. Do not merge the MR unless the user separately asks and the
    repository's review and CI requirements are satisfied.
 
+## Explicit commit-and-push requests
+
+Use this workflow only when the user explicitly asks for a commit and push.
+Do not infer permission to publish from a request to make or review changes.
+
+1. Inspect the current branch, remotes, worktree, staged changes, and full
+   diff. Preserve unrelated changes. Stop and ask if the checkout is on
+   `main`, detached, or has an unsafe branch/remotes relationship.
+2. Before committing, run the CI style command `flake8 pyku/`, `ruff check`
+   on changed Python files, `python -m pytest testing/ -v --tb=short` when
+   tests apply, and `git diff --check`. Do not use autofix. If a check is
+   unavailable, fails, or reports findings, report it before committing; do
+   not hide pre-existing findings by changing unrelated files.
+3. Stage only the intended paths. Inspect `git diff --cached --check` and the
+   complete `git diff --cached` before creating a new commit. Do not amend,
+   rebase, or rewrite existing commits unless explicitly authorized.
+4. Fetch GitLab `main` and inspect the topic branch's relationship to the
+   canonical remote. Push only the current topic branch, without force. If the
+   remote branch has unexpected commits or the push is rejected, stop.
+5. After a successful push, update the existing MR if one exists. Read its
+   current description first, then add the new commit summary and only the
+   checks that actually passed. Preserve its issue links, other relevant
+   description content, title, labels, reviewers, and draft/ready state. Do
+   not create a duplicate MR or mark a draft ready as a side effect.
+6. Report the commit, branch, push result, MR URL, checks, and pipeline status.
+
 ## Import a GitHub pull request for GitLab review
 
 Do not merge the GitHub PR. Import its head branch to GitLab, then open a GitLab
