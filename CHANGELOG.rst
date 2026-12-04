@@ -1,3 +1,25 @@
+v1.5.0
+------
+
+Bug fixes
+~~~~~~~~~
+
+* Handle CF time bounds consistently during file discovery, calendar
+  conversion, and resampling. Preserve source labels and cadence, integrate
+  rate-valued data using interval durations, and support non-Gregorian dates.
+* Correct the CLIX ``potsnowday()`` defaults and parameter placeholders.
+
+Documentation
+~~~~~~~~~~~~~
+
+* Correct the ``calc_loess`` example and update contributor guidance.
+
+Internal changes
+~~~~~~~~~~~~~~~~
+
+* Strengthen release safeguards and package discovery, and expand regression
+  coverage for time handling.
+
 v1.4.0
 ------
 
