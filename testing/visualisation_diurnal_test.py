@@ -1,32 +1,28 @@
 import matplotlib
-
-matplotlib.use("Agg")
-
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
-import xarray as xr
 
-import pyku.visualisation as visualisation
+import xarray as xr
+from pyku import visualisation
 from pyku.resources import get_test_data
+
+matplotlib.use("Agg")
 
 
 @pytest.fixture
 def hourly_dataset() -> xr.Dataset:
     times = pd.date_range("2020-01-01", periods=24 * 60, freq="h")
-    values = (
-        np.arange(len(times), dtype=float)[:, None, None]
-        + np.array([[0, 1], [2, 3]])
+    values = np.arange(len(times), dtype=float)[:, None, None] + np.array(
+        [[0, 1], [2, 3]]
     )
     dataset = xr.Dataset(
         {"tas": (("time", "y", "x"), values)},
         coords={"time": times, "y": [0, 1], "x": [0, 1]},
         attrs={"label": "Dataset"},
     )
-    dataset["tas"].attrs.update(
-        {"long_name": "Temperature", "units": "K"}
-    )
+    dataset["tas"].attrs.update({"long_name": "Temperature", "units": "K"})
     return dataset
 
 
@@ -175,9 +171,7 @@ def test_diurnal_cycle_matches_periods_by_key(
     assert axes[0].get_title() == "January"
     assert [line.get_label() for line in axes[0].lines] == ["Dataset"]
     assert axes[1].get_title() == "February"
-    assert [line.get_label() for line in axes[1].lines] == [
-        "February data"
-    ]
+    assert [line.get_label() for line in axes[1].lines] == ["February data"]
     plt.close("all")
 
 
@@ -228,10 +222,144 @@ def test_diurnal_cycle_variability_compares_two_datasets(
     assert legend is not None
     assert len(legend.texts) == 2
     expected_ylabel = (
-        f"{dataset.tas.attrs['long_name']} "
-        f"({dataset.tas.attrs['units']})"
+        f"{dataset.tas.attrs['long_name']} ({dataset.tas.attrs['units']})"
     )
     assert plt.gca().get_ylabel() == expected_ylabel
+    plt.close("all")
+
+
+def test_diurnal_cycle_variability_supports_cf_calendar() -> None:
+    times = xr.date_range(
+        "2000-01-01",
+        periods=4,
+        freq="6h",
+        calendar="360_day",
+        use_cftime=True,
+    )
+    dataset = xr.Dataset(
+        {"tas": (("time",), np.arange(4, dtype=float))},
+        coords={"time": times},
+        attrs={"label": "360-day Dataset"},
+    )
+
+    visualisation.diurnal_cycle(
+        dataset,
+        dataset.copy(),
+        var="tas",
+        variability=True,
+    )
+
+    legend = plt.gca().get_legend()
+    assert legend is not None
+    assert [text.get_text() for text in legend.texts] == [
+        "360-day Dataset",
+        "360-day Dataset",
+    ]
+    plt.close("all")
+
+
+def test_diurnal_cycle_accepts_subhourly_data_with_gaps() -> None:
+    times = pd.DatetimeIndex(
+        [
+            *pd.date_range("2020-01-01", periods=12, freq="5min"),
+            pd.Timestamp("2020-01-03"),
+        ]
+    )
+    dataset = xr.Dataset(
+        {"tas": ("time", np.arange(len(times), dtype=float))},
+        coords={"time": times},
+    )
+
+    visualisation.diurnal_cycle(dataset, var="tas", variability=True)
+
+    x_values = np.concatenate(
+        [np.asarray(line.get_xdata()) for line in plt.gca().lines]
+    )
+    assert np.max(np.abs(x_values)) <= 0.125
+    plt.close("all")
+
+
+@pytest.mark.parametrize("mode", [{}, {"variability": True}])
+def test_diurnal_cycle_accepts_descending_subdaily_timestamps(
+    mode: dict[str, object],
+) -> None:
+    times = pd.date_range("2020-01-01", periods=4, freq="6h")[::-1]
+    dataset = xr.Dataset(
+        {"tas": ("time", np.arange(len(times), dtype=float))},
+        coords={"time": times},
+    )
+
+    visualisation.diurnal_cycle(dataset, var="tas", **mode)
+
+    assert plt.gcf().axes
+    plt.close("all")
+
+
+@pytest.mark.parametrize("frequency", ["24h", "36h"])
+@pytest.mark.parametrize(
+    "mode",
+    [{}, {"groupby": "time.month"}, {"variability": True}],
+)
+def test_diurnal_cycle_rejects_daily_or_coarser_sampling(
+    frequency: str,
+    mode: dict[str, object],
+) -> None:
+    times = pd.date_range("2020-01-01", periods=3, freq=frequency)
+    dataset = xr.Dataset(
+        {"tas": ("time", np.arange(len(times), dtype=float))},
+        coords={"time": times},
+    )
+
+    with pytest.raises(ValueError, match="shorter than 24 hours"):
+        visualisation.diurnal_cycle(dataset, var="tas", **mode)
+
+
+def test_diurnal_cycle_rejects_coarse_reference_sampling() -> None:
+    hourly_times = pd.date_range("2020-01-01", periods=4, freq="6h")
+    daily_times = pd.date_range("2020-01-01", periods=3, freq="24h")
+    dataset = xr.Dataset(
+        {"tas": ("time", np.arange(len(hourly_times), dtype=float))},
+        coords={"time": hourly_times},
+    )
+    reference = xr.Dataset(
+        {"tas": ("time", np.arange(len(daily_times), dtype=float))},
+        coords={"time": daily_times},
+    )
+
+    with pytest.raises(ValueError, match="shorter than 24 hours"):
+        visualisation.diurnal_cycle(
+            dataset,
+            reference,
+            var="tas",
+            variability=True,
+        )
+
+
+def test_diurnal_cycle_variability_preserves_data_variable_named_hour() -> None:
+    times = pd.date_range("2020-01-01", periods=4, freq="6h")
+    dataset = xr.Dataset(
+        {"hour": ("time", [100.0, 200.0, 300.0, 400.0])},
+        coords={"time": times},
+    )
+    reference = xr.Dataset(
+        {"hour": ("time", [10.0, 20.0, 30.0, 40.0])},
+        coords={"time": times},
+    )
+
+    visualisation.diurnal_cycle(
+        dataset,
+        reference,
+        var="hour",
+        variability=True,
+    )
+
+    plotted_values = np.concatenate(
+        [line.get_ydata() for line in plt.gca().lines]
+    )
+    assert all(
+        np.any(np.isclose(plotted_values, value))
+        for value in [10, 20, 30, 40, 100, 200, 300, 400]
+    )
     plt.close("all")
 
 

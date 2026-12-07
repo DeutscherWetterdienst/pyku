@@ -45,12 +45,37 @@ polygons:
 
   germany:
     description: >
-        Germany selected from
-        https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-admin-0-countries/
-    base_url: https://naturalearth.s3.amazonaws.com/10m_cultural/
-    archive_file: ne_10m_admin_0_countries.zip
-    target_file: ne_10m_admin_0_countries.shp
-    query: "SOVEREIGNT == 'Germany'"
+        Germany's land territory, including islands and detached land
+        components, from BKG Verwaltungsgebiete 1:250 000 (VG250), UTM32s
+        shapefile. © BKG, dl-de/by-2-0. See
+        https://www.govdata.de/dl-de/by-2-0 for license requirements.
+    base_url: https://daten.gdz.bkg.bund.de/produkte/vg/vg250_ebenen_0101/aktuell/
+    archive_file: vg250_01-01.utm32s.shape.ebenen.zip
+    target_file: VG250_STA.shp
+    query: "GEN == 'Deutschland' and GF == 4"
+
+  germany_mainland:
+    description: >
+        Germany's largest connected land polygon, excluding detached islands
+        and components, from BKG Verwaltungsgebiete 1:250 000 (VG250), UTM32s
+        shapefile. © BKG, dl-de/by-2-0. See
+        https://www.govdata.de/dl-de/by-2-0 for license requirements.
+    base_url: https://daten.gdz.bkg.bund.de/produkte/vg/vg250_ebenen_0101/aktuell/
+    archive_file: vg250_01-01.utm32s.shape.ebenen.zip
+    target_file: VG250_STA.shp
+    query: "GEN == 'Deutschland' and GF == 4"
+
+  germany_with_sea:
+    description: >
+        Germany's land area, including state-level land features and islands,
+        joined with BKG water areas. Detached components are retained. Source:
+        Verwaltungsgebiete 1:250 000 (VG250), UTM32s shapefile. © BKG,
+        dl-de/by-2-0. See
+        https://www.govdata.de/dl-de/by-2-0 for license requirements.
+    base_url: https://daten.gdz.bkg.bund.de/produkte/vg/vg250_ebenen_0101/aktuell/
+    archive_file: vg250_01-01.utm32s.shape.ebenen.zip
+    target_file: VG250_STA.shp
+    query: "GEN == 'Deutschland' and GF in [1, 2, 3, 4]"
 
   austria:
     description: >

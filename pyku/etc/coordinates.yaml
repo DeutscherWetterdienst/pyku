@@ -18,6 +18,8 @@ lat:
     standard_name: 'latitude'
     long_name: 'latitude'
     units: 'degrees_north'
+  unit_aliases:
+    - 'degree_north'
   aliases:
     - 'lats'
     - 'latitude'
@@ -31,6 +33,8 @@ lon:
     standard_name: 'longitude'
     long_name: 'longitude'
     units: 'degrees_east'
+  unit_aliases:
+    - 'degree_east'
   aliases:
     - 'lons'
     - 'longitude'
@@ -44,6 +48,11 @@ y:
     long_name: 'y coordinate of projection'
     standard_name: 'projection_y_coordinate'
     units: 'm'
+  unit_aliases:
+    - 'meter'
+    - 'meters'
+    - 'metre'
+    - 'metres'
   aliases:
     - 'Y'
 x:
@@ -51,6 +60,11 @@ x:
     long_name: 'x coordinate of projection'
     standard_name: 'projection_x_coordinate'
     units: 'm'
+  unit_aliases:
+    - 'meter'
+    - 'meters'
+    - 'metre'
+    - 'metres'
   aliases:
      - 'X'
 rlat:

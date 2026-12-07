@@ -637,41 +637,101 @@ def get_spatial_varnames(ds):
     return spatial_varnames
 
 
-def get_crs_varname(ds):
+def get_crs_varname(ds: xr.Dataset) -> str | None:
+    """Return the name of the Dataset's CRS variable.
+
+    CF ``grid_mapping`` references are preferred. If there is no usable
+    reference, a single recognizable CRS variable is used with a warning.
+
+    Parameters
+    ----------
+    ds : xarray.Dataset
+        Dataset to inspect.
+
+    Returns
+    -------
+    str or None
+        CRS variable name, or None when it cannot be identified
+        unambiguously.
+
+    Examples
+    --------
+    .. ipython::
+
+       In [0]: import pyku
+          ...: ds = pyku.resources.get_test_data('hyras')
+          ...: ds.pyku.get_crs_varname()
     """
-    Get name of the crs variable
 
-    Arguments:
-        ds (:class:`xarray.Dataset`): The input Dataset.
+    grid_mapping_names = set()
+    for variable in ds.data_vars.values():
+        for grid_mapping in (
+            variable.attrs.get("grid_mapping"),
+            variable.encoding.get("grid_mapping"),
+        ):
+            if not isinstance(grid_mapping, str) or not grid_mapping.strip():
+                continue
 
-    Returns:
-        str: Name of the crs variable.
+            # CF 1.11 expanded syntax can reference multiple mappings, each
+            # followed by the coordinate names associated with that mapping.
+            if ":" in grid_mapping:
+                for clause in grid_mapping.split(":")[:-1]:
+                    names = clause.split()
+                    if names:
+                        grid_mapping_names.add(names[-1])
+            else:
+                grid_mapping_names.add(grid_mapping.split()[0])
 
-    Example:
-        .. ipython::
-
-           In [0]: import pyku
-              ...: ds = pyku.resources.get_test_data('hyras')
-              ...: ds.pyku.get_crs_varname()
-    """
-
-    # Find the name of the temporal bounds in file
-    # --------------------------------------------
-
-    crs_varnames = list(
-        set(PYKU_RESOURCES.get_value("metadata", "coordinate_reference_system"))
-        & set(ds.data_vars)
-    )
-
-    if len(crs_varnames) > 1:
-        logger.warning(f"Found more than one crs in dataset {crs_varnames}")
-
-    if len(crs_varnames) == 0:
+    valid_grid_mappings = grid_mapping_names & set(ds.variables)
+    if len(valid_grid_mappings) == 1:
+        return next(iter(valid_grid_mappings))
+    if len(valid_grid_mappings) > 1:
+        logger.warning(
+            "Found multiple grid_mapping variables: "
+            f"{sorted(valid_grid_mappings)}"
+        )
         return None
+    if grid_mapping_names:
+        logger.warning(
+            "Dataset grid_mapping references missing variables: "
+            f"{sorted(grid_mapping_names - set(ds.variables))}"
+        )
 
-    crs_varname = crs_varnames[0]
+    configured_names = set(
+        PYKU_RESOURCES.get_value(
+            "metadata",
+            "coordinate_reference_system",
+        )
+    )
+    crs_attributes = {
+        "grid_mapping_name",
+        "crs_wkt",
+        "spatial_ref",
+        "proj4",
+        "proj4_params",
+    }
+    candidates = {
+        name
+        for name, variable in ds.variables.items()
+        if name in configured_names
+        or crs_attributes.intersection(variable.attrs)
+    }
 
-    return crs_varname
+    if len(candidates) == 1:
+        crs_varname = next(iter(candidates))
+        logger.warning(
+            "Dataset has CRS variable %r but no usable grid_mapping "
+            "reference; using the unambiguous CRS variable.",
+            crs_varname,
+        )
+        return crs_varname
+    if len(candidates) > 1:
+        logger.warning(
+            "Found multiple possible CRS variables without an unambiguous "
+            f"grid_mapping reference: {sorted(candidates)}"
+        )
+
+    return None
 
 
 def has_time_bounds(ds):

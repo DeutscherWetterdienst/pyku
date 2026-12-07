@@ -28,6 +28,106 @@ def _fetch_source_worker(data_dir: str, marker_dir: str) -> None:
     _fetch_source(Installer(), "shared.nc", Path(data_dir))
 
 
+class TestPolygonResources(unittest.TestCase):
+    def test_germany_uses_bkg_vg250_state_boundary(self) -> None:
+        from pyku import PYKU_RESOURCES
+
+        polygon = PYKU_RESOURCES.get_value("resources", "polygons", "germany")
+
+        self.assertEqual(
+            polygon["base_url"],
+            "https://daten.gdz.bkg.bund.de/produkte/vg/"
+            "vg250_ebenen_0101/aktuell/",
+        )
+        self.assertEqual(
+            polygon["archive_file"],
+            "vg250_01-01.utm32s.shape.ebenen.zip",
+        )
+        self.assertEqual(polygon["target_file"], "VG250_STA.shp")
+        self.assertEqual(
+            polygon["query"],
+            "GEN == 'Deutschland' and GF == 4",
+        )
+
+        mainland = PYKU_RESOURCES.get_value(
+            "resources",
+            "polygons",
+            "germany_mainland",
+        )
+        self.assertEqual(mainland["query"], polygon["query"])
+
+        sea = PYKU_RESOURCES.get_value(
+            "resources",
+            "polygons",
+            "germany_with_sea",
+        )
+        self.assertEqual(
+            sea["query"],
+            "GEN == 'Deutschland' and GF in [1, 2, 3, 4]",
+        )
+
+    def test_germany_geometry_variants(self) -> None:
+        import geopandas as gpd
+        from shapely.geometry import MultiPolygon, box
+
+        from pyku import resources
+
+        land_geometry = MultiPolygon([box(0, 0, 10, 10), box(20, 20, 21, 21)])
+        source = gpd.GeoDataFrame(
+            {
+                "GEN": [
+                    "Deutschland",
+                    "Deutschland",
+                    "Deutschland",
+                    "Deutschland",
+                    "Deutschland",
+                ],
+                "GF": [4, 1, 2, 1, 3],
+                "geometry": [
+                    land_geometry,
+                    box(10, 0, 15, 10),
+                    box(15, 0, 16, 10),
+                    box(30, 30, 31, 31),
+                    box(40, 40, 41, 41),
+                ],
+            },
+            crs="EPSG:3857",
+        )
+
+        with (
+            patch.object(
+                resources,
+                "_pooch_download",
+                return_value="germany.shp",
+            ),
+            patch("geopandas.read_file", return_value=source),
+        ):
+            germany = resources.get_geodataframe("germany")
+            mainland = resources.get_geodataframe("germany_mainland")
+            sea = resources.get_geodataframe("germany_with_sea")
+
+        self.assertEqual(
+            germany.geometry.iloc[0].geom_type,
+            "MultiPolygon",
+        )
+        self.assertEqual(
+            len(germany.geometry.iloc[0].geoms),
+            2,
+        )
+        self.assertTrue(germany.geometry.iloc[0].equals(land_geometry))
+        self.assertEqual(mainland.geometry.iloc[0], box(0, 0, 10, 10))
+        expected_sea = MultiPolygon(
+            [
+                box(0, 0, 16, 10),
+                box(20, 20, 21, 21),
+                box(30, 30, 31, 31),
+                box(40, 40, 41, 41),
+            ]
+        )
+        self.assertEqual(sea.geometry.iloc[0].geom_type, "MultiPolygon")
+        self.assertTrue(sea.geometry.iloc[0].equals(expected_sea))
+
+
 class TestResourceCaching(unittest.TestCase):
     def test_hostrada_caches_are_separate_in_either_order(self) -> None:
         import xarray as xr

@@ -115,6 +115,46 @@ def _validate_spatial_coordinates(
                 )
 
 
+def _validate_diurnal_time_sampling(ds: xr.Dataset) -> None:
+    """Require at least one positive time step shorter than 24 hours.
+
+    Parameters
+    ----------
+    ds : xarray.Dataset
+        Dataset whose time coordinate is validated.
+
+    Raises
+    ------
+    ValueError
+        If the dataset has fewer than two timestamps or no positive interval
+        shorter than 24 hours.
+    """
+
+    time_values = np.sort(ds["time"].values)
+    differences = np.diff(time_values)
+    if np.issubdtype(differences.dtype, np.timedelta64):
+        has_subdaily_interval = any(
+            np.timedelta64(0, "ns") < difference < np.timedelta64(1, "D")
+            for difference in differences
+        )
+    else:
+        try:
+            has_subdaily_interval = any(
+                0 < difference.total_seconds() < 24 * 60 * 60
+                for difference in differences
+            )
+        except AttributeError as error:
+            raise ValueError(
+                "diurnal_cycle requires a datetime-like 'time' coordinate."
+            ) from error
+
+    if not has_subdaily_interval:
+        raise ValueError(
+            "diurnal_cycle requires at least one positive time interval "
+            "shorter than 24 hours in every input dataset."
+        )
+
+
 def one_map(
     ds: xr.Dataset,
     var: str | None = None,
@@ -2735,6 +2775,10 @@ def diurnal_cycle(
     period. Set ``variability=True`` to show hourly value distributions with
     box plots, optionally comparing two datasets.
 
+    Every input must have at least one positive interval shorter than 24
+    hours. Irregular subdaily timestamps and gaps are accepted. Variability
+    plots group observations into hourly bins, including for subhourly data.
+
     At most two datasets may be supplied. Two datasets in the default or
     grouped mode are plotted as separate mean cycles.
 
@@ -2786,6 +2830,8 @@ def diurnal_cycle(
     ValueError
         If no dataset is provided, more than two datasets are supplied,
         ``var`` is missing or unavailable, or mode options are invalid.
+        Also raised if an input has no positive time interval shorter than
+        24 hours.
     TypeError
         If an input is not an ``xarray.Dataset``.
 
@@ -2828,6 +2874,12 @@ def diurnal_cycle(
             raise ValueError(
                 "Every input dataset must have a non-empty 'time' dimension."
             )
+        if "time" not in dataset.coords or dataset["time"].dims != ("time",):
+            raise ValueError(
+                "Every input dataset must have a one-dimensional "
+                "'time' coordinate."
+            )
+        _validate_diurnal_time_sampling(dataset)
 
     if variability:
         _diurnal_cycle_variability(
@@ -3533,8 +3585,10 @@ def _diurnal_cycle_variability(
     if dims_mod:
         # Average spatial dimensions to retain one value per hour.
         da_mod = da_mod.mean(dims_mod, keep_attrs=True)
-    ts_mod = da_mod.compute().to_dataframe()
-    hourly_mod = ts_mod.groupby(lambda value: value.hour)[[da_mod.name]]
+    ts_mod = da_mod.compute().to_dataframe().reset_index()
+    hourly_mod = ts_mod.groupby(da_mod["time"].dt.hour.to_numpy())[
+        [da_mod.name]
+    ]
     hours_mod = np.asarray(list(hourly_mod.groups.keys()))
 
     patches.append(
@@ -3557,8 +3611,10 @@ def _diurnal_cycle_variability(
         dims_obs = [dim for dim in da_obs.dims if dim != "time"]
         if dims_obs:
             da_obs = da_obs.mean(dims_obs, keep_attrs=True)
-        ts_obs = da_obs.compute().to_dataframe()
-        hourly_obs = ts_obs.groupby(lambda value: value.hour)[[da_obs.name]]
+        ts_obs = da_obs.compute().to_dataframe().reset_index()
+        hourly_obs = ts_obs.groupby(da_obs["time"].dt.hour.to_numpy())[
+            [da_obs.name]
+        ]
         hours_obs = np.asarray(list(hourly_obs.groups.keys()))
 
         patches.append(

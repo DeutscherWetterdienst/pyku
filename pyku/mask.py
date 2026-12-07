@@ -561,7 +561,10 @@ def get_mask(dat):
 
            @savefig mask_get_mask.png scale=70
            In [0]: import pyku
-              ...: ds = pyku.resources.get_test_data('hostrada')
+              ...: ds = (
+              ...:     pyku.resources.get_test_data('hostrada')
+              ...:     .pyku.sort_georeferencing()
+              ...: )
               ...: mask = ds.pyku.get_mask()
               ...: pyku.visualisation.one_map(mask, var='mask')
     """

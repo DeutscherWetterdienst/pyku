@@ -771,6 +771,34 @@ def aggregate_by_region(
     -------
     xarray.Dataset
         The regionalized dataset.
+
+    Examples
+    --------
+    .. ipython::
+       :okwarning:
+
+       @savefig features_aggregate_by_region.png scale=70
+       In [0]: import pyku
+          ...: import pyku.visualisation as visualisation
+          ...: ds = pyku.resources.get_test_data("hyras_tas").isel(
+          ...:     time=0
+          ...: )
+          ...: regions = pyku.resources.get_geodataframe(
+          ...:     "natural_climatic_regions_of_germany"
+          ...: )
+          ...: regional = pyku.features.aggregate_by_region(
+          ...:     ds,
+          ...:     regions,
+          ...:     statistic="mean",
+          ...:     cell_selection="centroid",
+          ...: )
+          ...: visualisation.regional_value_map(
+          ...:     regional,
+          ...:     var="tas",
+          ...:     area_def="HYR-GER-LAEA-1",
+          ...:     figsize=(4, 6),
+          ...:     cmap="Blues",
+          ...: )
     """
     import geopandas
     import pyresample
@@ -869,6 +897,30 @@ def regionalize(
     -------
     xarray.Dataset
         Dataset with a ``region`` dimension and the original grid dimensions.
+
+    Examples
+    --------
+    .. ipython::
+       :okwarning:
+
+       @savefig features_regionalize_limited.png scale=70
+       In [0]: import pyku
+          ...: ds = pyku.resources.get_test_data("hyras_tas").isel(
+          ...:     time=0
+          ...: )
+          ...: regions = pyku.resources.get_geodataframe(
+          ...:     "german_directions"
+          ...: ).iloc[:3]
+          ...: regionalized = pyku.features.regionalize(ds, regions)
+          ...: pyku.visualisation.n_maps(
+          ...:     regionalized.isel(region=0),
+          ...:     regionalized.isel(region=1),
+          ...:     regionalized.isel(region=2),
+          ...:     var="tas",
+          ...:     nrows=1,
+          ...:     ncols=3,
+          ...:     map_diagonal=3,
+          ...: )
     """
     return _regionalize(ds, gdf=gdf, area_def=area_def, **kwargs)
 
@@ -1054,6 +1106,26 @@ def clip_to_geometry(
     -------
     xarray.Dataset
         The clipped dataset.
+
+    Examples
+    --------
+    .. ipython::
+       :okwarning:
+
+       @savefig features_clip_to_geometry.png scale=70
+       In [0]: import pyku
+          ...: import pyku.visualisation as visualisation
+          ...: ds = pyku.resources.get_test_data("hyras_tas").isel(
+          ...:     time=0
+          ...: )
+          ...: area = pyku.geo.load_area_def("HYR-GER-LAEA-5")
+          ...: ds = ds.pyku.project(area.name)
+          ...: regions = pyku.resources.get_geodataframe(
+          ...:     "natural_climatic_regions_of_germany"
+          ...: )
+          ...: polygon = regions.to_crs(area.crs_wkt).geometry.iloc[4]
+          ...: clipped = pyku.features.clip_to_geometry(ds, polygon)
+          ...: visualisation.one_map(clipped, var="tas")
     """
     import numpy as np
     import shapely
