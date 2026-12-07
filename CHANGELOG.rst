@@ -1,3 +1,34 @@
+v1.6.0
+------
+
+New Features
+~~~~~~~~~~~~
+
+* Add Germany boundaries for the largest connected mainland polygon and
+  for land joined with water areas, while retaining the islands-inclusive
+  land resource.
+
+Bug fixes
+~~~~~~~~~
+
+* Improve CRS discovery and georeferencing, and align spatial coordinates by
+  their dimensions. Reject incompatible CRSs, units, and geographic
+  coordinates instead of silently misaligning data.
+* Preserve grid-mapping metadata for custom CRS names and handle transposed
+  structured and unstructured grids consistently in projection workflows.
+
+Documentation
+~~~~~~~~~~~~~
+
+* Expand the projection and regionalization tutorials, clarify longitude
+  wrapping, and update examples for Germany boundary resources.
+
+Internal changes
+~~~~~~~~~~~~~~~~
+
+* Refactor projection preparation and expand regression coverage for
+  georeferencing, grid alignment, and pixel-area calculations.
+
 v1.5.0
 ------
 
